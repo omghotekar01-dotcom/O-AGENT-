@@ -45,6 +45,16 @@ test("real HTTP + PostgreSQL: OIDC owner, exact fingerprint pairing, signed work
       });
       return {status:r.status,data:await r.json()};
     }
+    async function mcp(name,args={},token="owner-user"){
+      const r=await request("/mcp",{method:"POST",token,headers:{
+        accept:"application/json, text/event-stream",
+        "mcp-protocol-version":"2025-11-25",
+      },body:{jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args}}});
+      assert.equal(r.status,200,JSON.stringify(r.data));
+      const result=r.data.result;
+      assert.ok(result&&!result.isError,JSON.stringify(r.data));
+      return JSON.parse(result.content[0].text);
+    }
     const health=await request("/health/ready");
     assert.equal(health.status,200);
     const missing=await request("/v1/devices");
@@ -192,11 +202,18 @@ test("real HTTP + PostgreSQL: OIDC owner, exact fingerprint pairing, signed work
       body:{deviceId,kind:"workspace_inventory",mode:"read_only"},
     });
     assert.equal(unavailable.status,409);
-    const requested=await request("/v1/runs",{
-      method:"POST",token:"owner-user",headers:{"idempotency-key":randomUUID()},
-      body:{deviceId,kind:"workspace_inventory",mode:"read_only"},
-    });
-    assert.equal(requested.status,201,JSON.stringify(requested.data));
+    // The same MCP request must appear in the mobile/web approval inbox,
+    // execute only after the exact owner decision, and return to MCP.
+    const workspaceId=(await request("/v1/me",{token:"owner-user"})).data.tenantId;
+    const args={workspaceId,deviceId,kind:"workspace_inventory",mode:"read_only",requestId:randomUUID()};
+    const created=await mcp("oagent_request_run",args);
+    const requested={data:created};
+    assert.equal(created.status,"waiting_for_approval");
+    assert.equal((await mcp("oagent_request_run",args)).runId,created.runId);
+    const inbox=await request("/v1/approvals",{token:"owner-user",headers:{"x-oagent-workspace":workspaceId}});
+    assert.ok(inbox.data.approvals.some(a=>a.id===created.approvalId&&a.run_id===created.runId));
+    const receiptArgs={workspaceId,runId:created.runId,approvalId:created.approvalId};
+    assert.equal((await mcp("oagent_get_approval_receipt",receiptArgs)).decision,"pending");
     const approvalId=requested.data.approvalId;
     assert.equal((await signed("/v1/device/claim",{})).data.run,null,
       "No execution before exact owner approval");
@@ -205,6 +222,7 @@ test("real HTTP + PostgreSQL: OIDC owner, exact fingerprint pairing, signed work
         expectedActionHash:requested.data.actionHash},
     });
     assert.equal(decision.status,200,JSON.stringify(decision.data));
+    assert.equal((await mcp("oagent_get_approval_receipt",receiptArgs)).decision,"approved");
     const repeat=await request("/v1/approvals/"+approvalId+"/decision",{
       method:"POST",token:"owner-user",body:{approve:true,
         expectedActionHash:requested.data.actionHash},
@@ -231,6 +249,9 @@ test("real HTTP + PostgreSQL: OIDC owner, exact fingerprint pairing, signed work
     const actual=await request("/v1/runs/"+requested.data.runId,{token:"owner-user"});
     assert.equal(actual.data.status,"completed");
     assert.deepEqual(actual.data.result,{verified:true});
+    assert.deepEqual((await mcp("oagent_get_run",{workspaceId,runId:created.runId})).result,actual.data.result);
+    assert.equal((await mcp("oagent_list_run_events",{workspaceId,runId:created.runId})).events[0].text,"Workspace ready");
+    assert.equal((await mcp("oagent_get_approval_receipt",receiptArgs)).runStatus,"completed");
     const revoked=await request("/v1/devices/"+deviceId+"/revoke",{
       method:"POST",token:"owner-user",body:{},
     });

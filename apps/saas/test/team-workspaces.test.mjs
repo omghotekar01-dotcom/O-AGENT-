@@ -43,6 +43,15 @@ test("real PostgreSQL: OIDC team roles, one-time invites, selected workspaces an
       },...(body?{body:JSON.stringify(body)}:{})});
       return {status:res.status,data:await res.json()};
     }
+    async function mcp(actor,name,args={}){
+      const response=await fetch(config.publicOrigin+"/mcp",{
+        method:"POST",headers:{authorization:"Bearer "+actor,"content-type":"application/json",
+          accept:"application/json, text/event-stream","mcp-protocol-version":"2025-11-25"},
+        body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args}}),
+      });
+      assert.equal(response.status,200);
+      return response.json();
+    }
     const owner=await call("/v1/me");
     assert.equal(owner.status,200);
     assert.equal(owner.data.role,"owner");
@@ -77,6 +86,14 @@ test("real PostgreSQL: OIDC team roles, one-time invites, selected workspaces an
     const selected=await call("/v1/me",{actor:"viewer",workspace:home});
     assert.equal(selected.status,200);
     assert.equal(selected.data.role,"viewer");
+    const discovered=await mcp("viewer","oagent_list_workspaces");
+    assert.ok(JSON.parse(discovered.result.content[0].text).workspaces.some(x=>x.tenant_id===home&&x.role==="viewer"));
+    const shared=await mcp("viewer","oagent_list_devices",{workspaceId:home});
+    assert.deepEqual(JSON.parse(shared.result.content[0].text).devices,[]);
+    const unauthorized=await mcp("owner","oagent_list_devices",{workspaceId:privateHome.data.tenantId});
+    assert.ok(unauthorized.error||unauthorized.result?.isError);
+    const writeDenied=await mcp("viewer","oagent_request_run",{workspaceId:home,deviceId:randomUUID(),kind:"workspace_inventory",mode:"read_only"});
+    assert.ok(writeDenied.error||writeDenied.result?.isError);
     assert.equal((await call("/v1/billing/usage",{actor:"viewer",workspace:home})).status,403);
     const workspaces=await call("/v1/team/workspaces",{actor:"viewer"});
     assert.equal(workspaces.status,200);
@@ -114,6 +131,8 @@ test("real PostgreSQL: OIDC team roles, one-time invites, selected workspaces an
       method:"POST",body:{issuer:config.issuer,subject:subjects.viewer}})).status,200);
     assert.equal((await call("/v1/me",{
       actor:"viewer",workspace:home})).status,403);
+    const revoked=await mcp("viewer","oagent_list_devices",{workspaceId:home});
+    assert.ok(revoked.error||revoked.result?.isError);
     assert.equal((await call("/v1/team/members/remove",{
       method:"POST",body:{issuer:config.issuer,subject:subjects.operator}})).status,200);
     assert.equal((await call("/v1/account/delete",{method:"POST",body:{

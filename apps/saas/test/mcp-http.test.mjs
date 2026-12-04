@@ -28,7 +28,7 @@ test("official MCP v2 Streamable HTTP exposes real scoped tools and never an app
     assert.equal(tools.status,200,tools.body);
     for(const name of ["oagent_list_runs","oagent_list_approvals",
       "oagent_get_run","oagent_request_run","oagent_list_devices",
-      "oagent_list_sessions","oagent_list_run_events","oagent_get_approval_receipt"]){
+      "oagent_list_sessions","oagent_list_run_events","oagent_get_approval_receipt","oagent_list_workspaces"]){
       assert.match(tools.body,new RegExp(name));
     }
     assert.doesNotMatch(tools.body,/oagent_approve|arbitrary_shell|steal_session/);
