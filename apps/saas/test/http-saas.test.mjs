@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import {Pool} from "pg";
 import {migrate} from "../src/store.mjs";
+import {readMcpResponse} from "./mcp-response.mjs";
 import {makeSaasServer} from "../src/server.mjs";
 import {generateDeviceKeys,deviceHeaders} from "../src/device-crypto.mjs";
 
@@ -43,7 +44,7 @@ test("real HTTP + PostgreSQL: OIDC owner, exact fingerprint pairing, signed work
           ...(body!==undefined?{"content-type":"application/json"}:{}),...headers,
         },...(body!==undefined?{body:JSON.stringify(body)}:{}),
       });
-      return {status:r.status,data:await r.json()};
+      return {status:r.status,data:await (path==="/mcp"?readMcpResponse(r):r.json())};
     }
     async function mcp(name,args={},token="owner-user"){
       const r=await request("/mcp",{method:"POST",token,headers:{

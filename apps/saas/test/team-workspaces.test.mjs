@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import pg from "pg";
 import {migrate} from "../src/store.mjs";
+import {readMcpResponse} from "./mcp-response.mjs";
 import {makeSaasServer} from "../src/server.mjs";
 
 test("real PostgreSQL: OIDC team roles, one-time invites, selected workspaces and account safety",
@@ -50,7 +51,7 @@ test("real PostgreSQL: OIDC team roles, one-time invites, selected workspaces an
         body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args}}),
       });
       assert.equal(response.status,200);
-      return response.json();
+      return readMcpResponse(response);
     }
     const owner=await call("/v1/me");
     assert.equal(owner.status,200);
