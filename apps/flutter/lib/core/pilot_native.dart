@@ -240,6 +240,8 @@ class NativePilotController extends ChangeNotifier with WidgetsBindingObserver {
   List<Map<String, dynamic>> devices = [], runs = [], approvals = [],
     sessions = [], providerSessions = [];
   bool busy = false, syncing = false;
+  bool hasSavedSession = false;
+  bool _restoring = false;
   bool _rememberDevice = false;
   bool get connected => origin != null && _tokens != null && me.isNotEmpty;
   int get onlineDevices => devices.where(pilotDeviceOnline).length;
@@ -318,6 +320,7 @@ class NativePilotController extends ChangeNotifier with WidgetsBindingObserver {
         await _store.clear();
       }
       _rememberDevice = rememberDevice;
+      hasSavedSession = rememberDevice && tokens.refreshToken != null;
       _startPolling();
       await refresh();
     } catch (e) {
@@ -329,12 +332,21 @@ class NativePilotController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> restore() async {
+    if (busy || connected || _restoring) return;
+    _restoring = true;
     try {
       final saved = await _store.read();
+      if (busy || connected) return;
+      hasSavedSession = saved != null;
       if (saved == null) return;
       final target = privatePilotOrigin(saved.origin);
-      if (target == null) return;
-      busy = true; notifyListeners();
+      if (target == null) {
+        hasSavedSession = false;
+        return;
+      }
+      // Keep the saved address visible even if the PC is offline.
+      origin = target;
+      busy = true; error = null; connectionStatus = null; notifyListeners();
       final config = await _readConfig(target);
       final fresh = await _auth.renew(target, config, saved.refreshToken);
       origin = target; _config = config; _tokens = fresh;
@@ -349,6 +361,7 @@ class NativePilotController extends ChangeNotifier with WidgetsBindingObserver {
       // Offline login recovery must not delete encrypted credentials.
       error = pilotFriendlyError(e); _tokens = null; me = {};
     } finally {
+      _restoring = false;
       busy = false; notifyListeners();
     }
   }
@@ -591,6 +604,7 @@ class NativePilotController extends ChangeNotifier with WidgetsBindingObserver {
     _tokens = null; _config = null; me = {};
     _refreshInProgress = null;
     _rememberDevice = false;
+    hasSavedSession = false;
     devices = []; runs = []; approvals = []; sessions = []; providerSessions = [];
     error = null; selectedWorkspace = null; notifyListeners();
   }

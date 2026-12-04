@@ -492,4 +492,39 @@ void main(){
     expect(c.error,isNot(contains('SECRET')));
   });
 
+
+  test('offline restore keeps saved origin and permits retry', () async {
+    final saved = FakeStore()
+      ..saved = const StoredPilotSession(origin, 'private-refresh-key');
+    var offline = true;
+    Future<Map<String,dynamic>> request(Uri url, String method,
+      Map<String,dynamic>? body, String? token, Map<String,String> headers) async {
+      if (offline) throw const SocketException('offline');
+      if (url.path == '/v1/public-config') return {
+        'authEnabled': true, 'audience': 'oagent-api',
+        'authorizationEndpoint': origin+'auth/realms/oagent/protocol/openid-connect/auth',
+        'tokenEndpoint': origin+'auth/realms/oagent/protocol/openid-connect/token'};
+      if (url.path == '/v1/me') return {'role':'owner'};
+      if (url.path == '/v1/devices') return {'devices':[]};
+      if (url.path == '/v1/runs') return {'runs':[]};
+      if (url.path == '/v1/approvals') return {'approvals':[]};
+      if (url.path == '/v1/sessions' || url.path == '/v1/provider-sessions') {
+        return {'sessions':[]};
+      }
+      throw StateError('Unexpected path');
+    }
+    final c = NativePilotController(request:request, auth:FakeLogin(), store:saved);
+    addTearDown(c.dispose);
+    await c.restore();
+    expect(c.connected, false);
+    expect(c.hasSavedSession, true);
+    expect(c.origin.toString(), origin);
+    expect(saved.saved, isNotNull);
+    offline = false;
+    await c.restore();
+    expect(c.connected, true);
+    expect(c.error, isNull);
+    await c.signOut();
+    expect(c.hasSavedSession, false);
+  });
 }

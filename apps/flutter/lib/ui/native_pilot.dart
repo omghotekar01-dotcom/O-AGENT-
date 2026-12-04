@@ -151,6 +151,13 @@ class _NativePilotShellState extends State<NativePilotShell>{
                   child:CircularProgressIndicator(strokeWidth:2,
                     color:Colors.white)):const Icon(Icons.login),
                 label:Text(c.busy?'Connecting securely…':'Sign in to native app')),
+              if(c.hasSavedSession)...[
+                const SizedBox(height:10),
+                OutlinedButton.icon(
+                  onPressed:c.busy?null:c.restore,
+                  icon:const Icon(Icons.refresh),
+                  label:const Text('Reconnect saved phone')),
+              ],
               if(c.error!=null)...[
                 const SizedBox(height:10),
                 Text(c.error!,style:const TextStyle(color:Colors.red)),
