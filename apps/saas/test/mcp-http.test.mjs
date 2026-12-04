@@ -28,7 +28,7 @@ test("official MCP v2 Streamable HTTP exposes real scoped tools and never an app
     assert.equal(tools.status,200,tools.body);
     for(const name of ["oagent_list_runs","oagent_list_approvals",
       "oagent_get_run","oagent_request_run","oagent_list_devices",
-      "oagent_list_sessions","oagent_list_run_events"]){
+      "oagent_list_sessions","oagent_list_run_events","oagent_get_approval_receipt"]){
       assert.match(tools.body,new RegExp(name));
     }
     assert.doesNotMatch(tools.body,/oagent_approve|arbitrary_shell|steal_session/);
@@ -72,5 +72,37 @@ test("MCP session discovery returns real routing metadata without transcript or 
     assert.match(result,/codex-test-123/);
     assert.match(result,/claude-test-123/);
     assert.doesNotMatch(result,/revoked-test-123|TRANSCRIPT_SECRET|SECRET_PREVIEW|SECRET_PROMPT/);
+  }finally{await handler.close();}
+});
+
+test("MCP approval receipts bind the approval to its original run and do not mutate it",
+  {timeout:15000},async()=>{
+  const tenantId=randomUUID(),runId=randomUUID(),approvalId=randomUUID();
+  const client={release(){},async query(sql,params){
+    if(sql.includes("SELECT tenant_id FROM identities"))return {rows:[{tenant_id:tenantId}]};
+    if(sql.includes("SELECT role FROM tenant_members"))return {rows:[{role:"owner"}]};
+    if(sql.includes("FROM approvals a JOIN runs r")){
+      assert.equal(sql.includes("WHERE a.id=$1 AND a.run_id=$2"),true);
+      if(params[0]!==approvalId||params[1]!==runId)return {rows:[]};
+      return {rows:[{approvalId,runId,decision:"approved",runStatus:"queued"}]};
+    }
+    assert.doesNotMatch(sql,/UPDATE approvals|UPDATE runs|INSERT INTO runs/);
+    return {rows:[]};
+  }};
+  const handler=createMcp({pool:{connect:async()=>client},config:{issuer:"https://issuer.example/",publicOrigin:"https://app.example"}});
+  async function receipt(id){
+    const response=await handler.fetch(new Request("https://app.example/mcp",{
+      method:"POST",headers:{"content-type":"application/json","accept":"application/json, text/event-stream","mcp-protocol-version":"2025-11-25"},
+      body:JSON.stringify({jsonrpc:"2.0",id:3,method:"tools/call",params:{name:"oagent_get_approval_receipt",arguments:{runId:id,approvalId}}}),
+    }),{authInfo:{token:"verified",clientId:"owner-A",scopes:["oagent-read"]}});
+    return response.text();
+  }
+  try{
+    const good=await receipt(runId);
+    assert.match(good,/approved/);
+    assert.match(good,/queued/);
+    const wrong=await receipt(randomUUID());
+    assert.doesNotMatch(wrong,/approved/);
+    assert.match(wrong,/"isError":true|error/i);
   }finally{await handler.close();}
 });

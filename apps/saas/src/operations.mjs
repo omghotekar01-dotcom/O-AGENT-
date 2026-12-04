@@ -291,6 +291,20 @@ export async function listApprovals(client) {
         !runReady?"Agent state changed":null};
   });
 }
+/** Read the exact originating approval receipt, within the authenticated tenant.
+ * A receipt is not evidence that the downstream provider executed the action. */
+export async function approvalReceipt(client,runId,approvalId) {
+  if(!isUUID(runId)||!isUUID(approvalId))
+    throw httpError(400,"Invalid run or approval ID");
+  const {rows}=await client.query(
+    "SELECT a.id AS \"approvalId\",a.run_id AS \"runId\",a.kind,a.action_hash AS \"actionHash\", "+
+    "CASE WHEN a.status='pending' AND a.expires_at<=now() THEN 'expired' ELSE a.status END AS decision, "+
+    "a.expires_at AS \"expiresAt\",a.decided_at AS \"decidedAt\",r.status AS \"runStatus\" "+
+    "FROM approvals a JOIN runs r ON r.id=a.run_id WHERE a.id=$1 AND a.run_id=$2",
+    [approvalId,runId]);
+  if(!rows[0])throw httpError(404,"Approval not found for this run");
+  return rows[0];
+}
 export async function decideApproval(client,tenantId,subject,id,body) {
   if(!isUUID(id)||typeof body?.approve!=="boolean"||
       typeof body?.expectedActionHash!=="string"||

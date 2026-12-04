@@ -1,10 +1,10 @@
 import {createMcpHandler,McpServer} from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import {withIdentity} from "./store.mjs";
-import {listRuns,listApprovals,runDetail,createRun,listDevices,listRunEvents} from "./operations.mjs";
+import {listRuns,listApprovals,runDetail,createRun,listDevices,listRunEvents,approvalReceipt} from "./operations.mjs";
 import {listCodexSessions} from "./codex-sessions.mjs";
 import {listProviderSessions} from "./provider-sessions.mjs";
-import {randomBytes} from "node:crypto";
+import {randomBytes,createHash} from "node:crypto";
 import {notifyTenant} from "./push.mjs";
 
 const content=result=>({content:[{type:"text",text:JSON.stringify(result)}]});
@@ -14,7 +14,7 @@ const content=result=>({content:[{type:"text",text:JSON.stringify(result)}]});
  */
 export function createMcp({pool,config}){
   return createMcpHandler(({authInfo})=>{
-    const server=new McpServer({name:"o-agent",version:"0.2.0"});
+    const server=new McpServer({name:"o-agent",version:"0.3.0"});
     const identity={issuer:config.issuer,subject:authInfo?.clientId,
       scopes:new Set(authInfo?.scopes||[])};
     const scoped=(fn,requiredRole="viewer")=>withIdentity(pool,identity,fn,{requiredRole});
@@ -67,6 +67,10 @@ export function createMcp({pool,config}){
       description:"List pending real approvals; use the owner app to approve or deny",
       inputSchema:z.object({}),
     },async()=>content({approvals:await scoped(c=>listApprovals(c))}));
+    server.registerTool("oagent_get_approval_receipt",{
+      description:"Check the exact decision on an approval for its original run. Read-only; an approved receipt is not confirmation of execution by the provider.",
+      inputSchema:z.object({runId:z.string().uuid(),approvalId:z.string().uuid()}),
+    },async({runId,approvalId})=>content(await scoped(c=>approvalReceipt(c,runId,approvalId))));
     server.registerTool("oagent_get_run",{
       description:"Get one authorized run's status",
       inputSchema:z.object({runId:z.string().uuid()}),
@@ -78,19 +82,23 @@ export function createMcp({pool,config}){
         kind:z.enum(["workspace_inventory","claude_agent_turn",
           "copilot_sdk_turn","codex_cli_turn"]),
         mode:z.enum(["read_only","workspace_write"]),
-        prompt:z.string().max(8000).default("Inspect enrolled workspace files"),
+        prompt:z.string().max(4000).default("Inspect enrolled workspace files"),
         cwd:z.string().max(600).default(""),
         sessionId:z.string().min(8).max(120).optional(),
+        requestId:z.string().regex(/^[A-Za-z0-9_-]{16,128}$/).optional().describe("Reuse this unique ID when retrying the same request to prevent duplicate runs."),
       }),
     },async(args)=>{
       // Require a distinct write scope; read-only MCP tokens cannot enqueue.
       if(!identity.scopes.has("oagent-operate"))
         return {isError:true,content:[{type:"text",text:"Write scope required"}]};
-      const nonce=randomBytes(24).toString("base64url");
+      const {requestId,...runArgs}=args;
+      const nonce=requestId
+        ? createHash("sha256").update(JSON.stringify([identity.issuer,identity.subject,requestId])).digest("hex")
+        : randomBytes(24).toString("base64url");
       let tenantId;
       const created=await scoped((c,t)=>{
         tenantId=t;
-        return createRun(c,t,identity.subject,args,"mcp_"+nonce);
+        return createRun(c,t,identity.subject,runArgs,"mcp_"+nonce);
       },"operator");
       if(!created.reused)void notifyTenant(pool,tenantId,config).catch(()=>{});
       return content(created);
