@@ -11,32 +11,44 @@ class AssistantTarget {
     (session==null?' · New task':' · '+(session!['title']??session!['sessionId']).toString());
 }
 
-List<AssistantTarget> assistantTargets(NativePilotController c) {
-  if(!c.connected || c.me['role']=='viewer')return [];
+List<AssistantTarget> assistantTargets(NativePilotController c) => buildAssistantTargets(
+  authorized:c.connected && ['owner','operator'].contains(c.me['role']),
+  devices:c.devices,codexSessions:c.sessions,sdkSessions:c.providerSessions);
+
+List<AssistantTarget> buildAssistantTargets({required bool authorized,
+  required List<Map<String,dynamic>> devices,required List<Map<String,dynamic>> codexSessions,
+  required List<Map<String,dynamic>> sdkSessions,DateTime? now}) {
+  if(!authorized)return [];
+  final current=now??DateTime.now();
   final targets=<AssistantTarget>[];
-  for(final d in c.devices.where(pilotDeviceOnline)){
+  for(final d in devices.where((d)=>pilotDeviceOnline(d,current))){
     final caps=d['capabilities'];
     if(caps is! List)continue;
     for(final kind in ['local_ai_turn','claude_agent_turn','copilot_sdk_turn','workspace_inventory']){
       if(caps.contains(kind))targets.add(AssistantTarget(d,kind,null));
     }
     if(caps.contains('codex_cli_turn')){
-      for(final s in c.sessions.where((s)=>s['deviceId']==d['id'])){
+      for(final s in codexSessions.where((s)=>s['deviceId']==d['id'])){
         final stamp=DateTime.tryParse(s['syncedAt']?.toString()??'');
-        if(stamp!=null && DateTime.now().difference(stamp)<const Duration(minutes:5) &&
-           stamp.isBefore(DateTime.now().add(const Duration(seconds:10)))){
+        if(stamp!=null && current.difference(stamp)<const Duration(minutes:5) &&
+           stamp.isBefore(current.add(const Duration(seconds:10))) &&
+           s['sessionId'] is String && (s['sessionId'] as String).length>=8 &&
+           s['cwd'] is String && (s['cwd'] as String).isNotEmpty){
           targets.add(AssistantTarget(d,'codex_cli_turn',s));
         }
       }
     }
-    for(final s in c.providerSessions.where((s)=>s['deviceId']==d['id'])){
+    for(final s in sdkSessions.where((s)=>s['deviceId']==d['id'])){
       final kind=s['kind'];
-      if(kind is String && ['claude_agent_turn','copilot_sdk_turn'].contains(kind)&&caps.contains(kind)){
+      if(kind is String && ['claude_agent_turn','copilot_sdk_turn'].contains(kind)&&caps.contains(kind)&&
+          s['sessionId'] is String && (s['sessionId'] as String).length>=8 &&
+          s['cwd'] is String && (s['cwd'] as String).isNotEmpty){
         targets.add(AssistantTarget(d,kind,s));
       }
     }
   }
-  return targets;
+  final seen=<String>{};
+  return targets.where((t)=>seen.add(t.id)).toList();
 }
 
 class FloatingAiAssistant extends StatefulWidget {
@@ -69,12 +81,17 @@ class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
     try{
       final approved=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
         title:const Text('Review exact assistant request'),
-        content:SingleChildScrollView(child:Text([target.label,'Read-only request',prompt].join('\n\n'))),
+        content:SingleChildScrollView(child:Text([target.label,
+          'Project: '+(target.session?['cwd']??target.device['workspace_root']??'Enrolled workspace').toString(),
+          'Read-only request',prompt].join('\n\n'))),
         actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
           FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Request run'))]));
       if(approved!=true||!mounted||!scoped)return;
       final current=assistantTargets(c).where((t)=>t.id==target.id).firstOrNull;
-      if(current==null)throw const PilotFailure('Target is offline or stale. Refresh before requesting work.');
+      if(current==null||current.label!=target.label||current.session?['cwd']!=target.session?['cwd']||
+          current.device['workspace_root']!=target.device['workspace_root']) {
+        throw const PilotFailure('Target changed, is offline or stale. Review the request again.');
+      }
       final run=await c.requestTurn(device:current.device,kind:current.kind,
         mode:'read_only',prompt:prompt,sessionId:current.session?['sessionId']?.toString());
       if(!mounted||!scoped)return;

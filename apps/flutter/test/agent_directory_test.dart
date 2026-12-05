@@ -42,7 +42,7 @@ void main() {
   test('the main directory includes every requested type and keeps routes honest',(){
     final list=catalog();
     expect(list.map((x)=>x.id).toList(),[
-      'codex','claude_sdk','copilot_sdk','vscode','github','cursor',
+      'local_ai','codex','claude_sdk','copilot_sdk','vscode','github','cursor',
       'chatgpt','claude_web','gemini',
     ]);
     expect(list.singleWhere((x)=>x.id=='github').route,
@@ -112,6 +112,7 @@ void main() {
       'workspace_inventory');
     expect(preferredAgentOperation(['workspace_inventory']),
       'workspace_inventory');
+    expect(preferredAgentOperation(['local_ai_turn']), 'local_ai_turn');
     expect(preferredAgentOperation([]),isNull);
   });
 

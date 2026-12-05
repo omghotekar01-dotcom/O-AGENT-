@@ -630,9 +630,8 @@ class NativePilotController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> signOut() async {
     _timer?.cancel();
     _scopeEpoch++;
-    _tokens = null;
-    await _store.clear();
     _tokens = null; _config = null; me = {};
+    await _store.clear();
     _refreshInProgress = null;
     _rememberDevice = false;
     hasSavedSession = false;
