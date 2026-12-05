@@ -65,6 +65,37 @@ export async function startWindowsWorker({
   });
 }
 
+const REMOTE_LOCAL=8788,REMOTE_HTTPS=8444;
+const remoteProxy="http://127.0.0.1:"+REMOTE_LOCAL;
+const runTailscale=(args)=>execFileSync("tailscale",args,{
+  encoding:"utf8",stdio:["ignore","pipe","pipe"],timeout:30000,windowsHide:true,
+});
+export function inspectRemoteServe(raw){
+  const status=typeof raw==="string"?JSON.parse(raw):raw;
+  if(status===null)return false;
+  if(!status||typeof status!=="object"||Array.isArray(status))
+    throw Error("Invalid Serve status");
+  const onPort=key=>String(key)==="8444"||String(key).endsWith(":8444");
+  if(Object.entries(status.AllowFunnel||{}).some(([k,v])=>onPort(k)&&v))
+    throw Error("Remote port has public sharing enabled");
+  const web=Object.entries(status.Web||{}).filter(([k])=>onPort(k));
+  const tcp=Object.entries(status.TCP||{}).filter(([k])=>onPort(k));
+  if(!web.length&&!tcp.length)return false;
+  if(web.length!==1||tcp.length!==1||tcp[0][1]?.HTTPS!==true)
+    throw Error("Remote HTTPS port is occupied");
+  const handlers=Object.entries(web[0][1]?.Handlers||{});
+  if(handlers.length!==1||handlers[0][0]!=="/"||
+     handlers[0][1]?.Proxy!==remoteProxy)
+    throw Error("Remote HTTPS port has an unrelated route");
+  return true;
+}
+async function checkRemoteGateway(){
+  try{
+    const response=await fetch(remoteProxy+"/health",{redirect:"error",signal:AbortSignal.timeout(3000)});
+    const health=await response.json();
+    return response.ok&&health.status==="ok"&&health.service==="oagent-control-plane";
+  }catch{return false;}
+}
 /** Reuse the previous owner's consented remote desktop/project gateway
  * when this Windows account already configured it. Nothing is installed,
  * no tokens are exported, and the existing OIDC SaaS port remains unchanged.
@@ -72,7 +103,7 @@ export async function startWindowsWorker({
  */
 export async function startExistingRemoteGateway({
   platform=process.platform, env=process.env, exists=existsSync,
-  command=spawn, print=console.log,
+  command=spawn, print=console.log, tailscale=runTailscale, health=checkRemoteGateway,
 }={}) {
   if(platform!=="win32" || env.OAGENT_START_PREVIOUS_WORKSPACE==="0")return false;
   const base=env.OAGENT_HOME ||
@@ -88,18 +119,26 @@ export async function startExistingRemoteGateway({
     return false;
   }
   try {
+    // Refuse conflicts before starting the gateway. Do not touch ports 443 or 8443.
+    inspectRemoteServe(tailscale(["serve","status","--json"]));
     const code=await new Promise((done,fail)=>{
       const child=command("powershell.exe",[
         "-NoProfile","-ExecutionPolicy","Bypass","-File",script,
       ],{cwd:root,stdio:"inherit",windowsHide:false,
         // Do not force-open the old web dashboard when the user requested
         // one native mobile interface. The gateway still runs locally.
-        env:{...env,OAGENT_NO_BROWSER:"1"}});
+        env:{...env,OAGENT_PORT:String(REMOTE_LOCAL),OAGENT_NO_BROWSER:"0"}});
       child.once("error",fail);
       child.once("exit",(code,signal)=>done(signal?1:code));
     });
-    if(code===0){
-      print("[PASS] Existing remote screen/project gateway is ready or already running.");
+    if(code===0&&await health()){
+      if(!inspectRemoteServe(tailscale(["serve","status","--json"])))
+        tailscale(["serve","--bg","--https="+REMOTE_HTTPS,remoteProxy]);
+      if(!inspectRemoteServe(tailscale(["serve","status","--json"])))
+        throw Error("Private remote route was not verified");
+      print("[PASS] Remote gateway ready on local 8788 / private HTTPS 8444.");
+      print("In the opened local dashboard, sign in and choose Live desktop > Share this computer\u0027s screen.");
+      print("Use the visible authorized helper and activate Control on the phone. Screen consent is still required.");
       return true;
     }
   } catch { /* previous backend is optional; no private error details */ }
@@ -129,9 +168,14 @@ export async function launchOneClick({
   const client=await register();
   print("[PASS] Native phone login "+(client?.created?"registered.":"verified."));
   print("[4/5] Restoring your previously authorized live screen/projects if configured.");
-  await previousGateway({print});
+  const remoteReady=await previousGateway({print});
   print("[5/5] Showing your phone address and connecting your trusted project.");
-  await mobile({print});
+  const address=await mobile({print});
+  if(remoteReady===true&&typeof address==="string"){
+    const remoteUrl=new URL(address);remoteUrl.port=String(REMOTE_HTTPS);
+    print("Remote tab > existing gateway HTTPS address: "+remoteUrl.origin);
+    print("Use your existing gateway owner token, not the native account password.");
+  }
   print("On your phone: use the address above, sign in, then inspect the laptop");
   print("fingerprint in Devices. First-time owner approval cannot be skipped.");
   print("If asked, select ONE trusted project folder on this PC.");

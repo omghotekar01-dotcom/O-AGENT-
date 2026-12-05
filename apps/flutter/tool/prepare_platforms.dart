@@ -33,6 +33,19 @@ void main() {
           '    <application',
     );
   }
+  if (!android.contains('android.permission.RECORD_AUDIO')) {
+    android = android.replaceFirst('<application',
+      '    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n'
+      '    <application');
+  }
+  if (!android.contains('android.speech.RecognitionService')) {
+    const recognitionIntent = '<intent><action android:name="android.speech.RecognitionService" /></intent>';
+    if (android.contains('<queries>')) {
+      android = android.replaceFirst('<queries>', '<queries>$recognitionIntent');
+    } else {
+      android = android.replaceFirst('</manifest>', '<queries>$recognitionIntent</queries></manifest>');
+    }
+  }
   // Exclude app data from Android cloud backups: encrypted session state
   // cannot be restored with a different Android Keystore key.
   if (!android.contains('android:allowBackup=')) {
@@ -86,6 +99,18 @@ void main() {
             '  <dict><key>NSAllowsLocalNetworking</key><true/></dict>\n'
             '</dict>\n</plist>',
       );
+    }
+    if (!ios.contains('<key>NSMicrophoneUsageDescription</key>')) {
+      ios = ios.replaceFirst('</dict>\n</plist>',
+        '  <key>NSMicrophoneUsageDescription</key>\n'
+        '  <string>Dictate a draft prompt when you tap the microphone.</string>\n'
+        '  </dict>\n</plist>');
+    }
+    if (!ios.contains('<key>NSSpeechRecognitionUsageDescription</key>')) {
+      ios = ios.replaceFirst('</dict>\n</plist>',
+        '  <key>NSSpeechRecognitionUsageDescription</key>\n'
+        '  <string>Convert your spoken draft into text for review.</string>\n'
+        '  </dict>\n</plist>');
     }
     plist.writeAsStringSync(ios);
   }

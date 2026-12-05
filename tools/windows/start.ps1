@@ -37,6 +37,10 @@ if ($old) {
     if (Test-OAgentOwnedProcess ([int]$old.WorkerPid) $workerScript) { $workerPid = [int]$old.WorkerPid }
 }
 
+# An owned process on the old port must be explicitly stopped before migration.
+if ($backendPid -ne 0 -and [int]$old.Port -ne $port) {
+    throw "Existing legacy backend uses a different port. Stop only the old O-AGENT.cmd backend using STOP-O-AGENT.cmd, then retry START-O-AGENT.cmd. Private Docker data is unchanged."
+}
 # Reusing a manually started server would make token mismatches confusing.
 if ($backendPid -eq 0 -and (Test-OAgentPort $port)) {
     throw "Port $port is already in use. Close your OLD Terminal 1 (npm start), then double-click O-AGENT again. Nothing was stopped or overwritten."

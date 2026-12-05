@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {launchOneClick,prepareDocker,startExistingRemoteGateway} from "../scripts/one-click-pilot.mjs";
+import {launchOneClick,prepareDocker,startExistingRemoteGateway,inspectRemoteServe} from "../scripts/one-click-pilot.mjs";
 
 const file=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
 
@@ -98,11 +98,13 @@ test("Windows entry point never deletes Docker data, resets Tailscale or calls m
 });
 
 test("one-click starts the consented older gateway only when local configuration exists",async()=>{
-  const events=[];
+  const events=[];let routed=false;
   const success=await startExistingRemoteGateway({
+    health:async()=>true,
+    tailscale:args=>{if(args[1]==="status")return routed?remoteStatus():null;routed=true;assert.deepEqual(args,["serve","--bg","--https=8444","http://127.0.0.1:8788"]);},
     platform:"win32",env:{LOCALAPPDATA:"C:\\\\Users\\\\test\\\\AppData\\\\Local"},
     exists:()=>true,
-    command:(_program,args)=>{events.push(args);const handlers={};
+    command:(_program,args,options)=>{events.push(args);assert.equal(options.env.OAGENT_PORT,"8788");const handlers={};
       queueMicrotask(()=>handlers.exit?.(0,null));
       return {once:(name,cb)=>{handlers[name]=cb;}};
     },
@@ -135,4 +137,41 @@ test("Windows signed worker reuses old Codex opt-in or asks once, never silently
   assert.match(script,/OAGENT_ENABLE_CODEX_DISCOVERY/);
   assert.match(script,/\$authorized\s*=\s*\$false/);
   assert.doesNotMatch(script,/Unlock-OAgentSecret|Write-Host.*ApiTokenEncrypted/);
+});
+
+function remoteStatus(){
+  return {TCP:{"443":{HTTPS:true},"8443":{HTTPS:true},"8444":{HTTPS:true}},
+    Web:{"test.ts.net:443":{Handlers:{"/":{Proxy:"http://127.0.0.1:8000"}}},
+      "test.ts.net:8443":{Handlers:{"/":{Proxy:"http://127.0.0.1:8787"}}},
+      "test.ts.net:8444":{Handlers:{"/":{Proxy:"http://127.0.0.1:8788"}}}}};
+}
+test("remote route reuses only exact private 8444 -> 8788; preserves both existing applications",()=>{
+  assert.equal(inspectRemoteServe(remoteStatus()),true);
+  const status=remoteStatus();delete status.Web["test.ts.net:8444"];delete status.TCP["8444"];
+  assert.equal(inspectRemoteServe(status),false);
+  const conflict=remoteStatus();conflict.Web["test.ts.net:8444"].Handlers["/"].Proxy="http://127.0.0.1:9999";
+  assert.throws(()=>inspectRemoteServe(conflict),/unrelated/);
+  const funnel=remoteStatus();funnel.AllowFunnel={"test.ts.net:8444":true};
+  assert.throws(()=>inspectRemoteServe(funnel),/public sharing/);
+});
+test("occupied HTTPS remote port does not launch or mutate an unrelated service",async()=>{
+  let launched=false,mutations=0;
+  const result=await startExistingRemoteGateway({
+    platform:"win32",env:{LOCALAPPDATA:"x"},exists:()=>true,
+    command:()=>{launched=true;},
+    tailscale:args=>{if(args[1]!=="status")mutations++;return {TCP:{"8444":{TCPForward:"127.0.0.1:9999"}}};},
+    print:()=>{},
+  });
+  assert.equal(result,false);assert.equal(launched,false);assert.equal(mutations,0);
+});
+test("failed local gateway health does not publish a private route",async()=>{
+  let mutations=0;
+  const result=await startExistingRemoteGateway({
+    platform:"win32",env:{LOCALAPPDATA:"x"},exists:()=>true,
+    command:()=>{const handlers={};queueMicrotask(()=>handlers.exit?.(0,null));return {once:(key,cb)=>{handlers[key]=cb;}};},
+    health:async()=>false,
+    tailscale:args=>{if(args[1]!=="status")mutations++;return null;},
+    print:()=>{},
+  });
+  assert.equal(result,false);assert.equal(mutations,0);
 });
