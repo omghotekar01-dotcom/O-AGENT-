@@ -15,6 +15,7 @@ import {exportOwnerData} from "./export.mjs";
 import {tenantUsage} from "./billing.mjs";
 import {listProviderSessions,providerSessionHistory} from "./provider-sessions.mjs";
 import {sessionDirectory} from "./session-directory.mjs";
+import {listAssistantMemory,saveAssistantMemory,removeAssistantMemory} from "./assistant-memory.mjs";
 import {listConversationLinks,saveConversationLink,removeConversationLink} from "./conversation-links.mjs";
 import {storeCodexSessions,listCodexSessions} from "./codex-sessions.mjs";
 import {listWorkspaces,listTeamMembers,createTeamInvite,redeemTeamInvite,removeTeamMember,renameWorkspace} from "./team.mjs";
@@ -332,6 +333,15 @@ export function makeSaasServer({config,pool,authenticate,now=()=>Date.now()}){
         await asTenant((c,t)=>revokeDevice(c,t,identity.subject,revoke[1])));
       if(method==="GET"&&path==="/v1/session-directory")
         return reply(res,200,await asTenant(sessionDirectory,"viewer"));
+      if(method==="GET"&&path==="/v1/assistant/memory")
+        return reply(res,200,{memories:await asTenant(listAssistantMemory,"owner")});
+      if(method==="POST"&&path==="/v1/assistant/memory"){
+        assertJson(req);const data=objectJson(await bytes(req,3500));
+        return reply(res,201,await asTenant((c,t)=>saveAssistantMemory(c,t,identity,data),"owner"));
+      }
+      const memoryRoute=capturePath(path,/^\/v1\/assistant\/memory\/([0-9a-f-]{36})$/i);
+      if(method==="DELETE"&&memoryRoute)
+        return reply(res,200,await asTenant((c,t)=>removeAssistantMemory(c,t,identity,memoryRoute[1]),"owner"));
       // Private conversation links are owner-only and are never exported via MCP.
       if(method==="GET"&&path==="/v1/conversation-links")
         return reply(res,200,{links:await asTenant(listConversationLinks,"owner")});

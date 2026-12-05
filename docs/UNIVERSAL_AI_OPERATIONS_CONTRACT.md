@@ -36,3 +36,6 @@ The signed-in mobile shell has a movable in-app floating assistant, with explici
 
 ## Conversational assistant increment
 Native assistant presents a conversational timeline, gradient orb, actual workspace status, polling for submitted runs, verified response text, approval/recovery state, review-before-dispatch and explicit voice drafts. Workspace snapshots are direct observations; project analysis uses supervised providers. Timeline is bounded in memory (40 messages), not durable agent memory. Multi-provider autonomous planning, arbitrary attachments and device-wide background execution remain outstanding. No release build requested.
+
+## Explicit persistent memory and text attachments
+Owner-authored notes persist in PostgreSQL under tenant AND verified issuer/subject FORCE-RLS, with bounded storage, export and deletion. The mobile assistant lets the owner review, delete and select notes for one prompt. No automatic provider or model access to notes. Small UTF-8 attachments are read on-device and sent only as part of the exact reviewed 4000-character prompt. This is not PDF/image reasoning or arbitrary file upload. Database migration 007 is additive. APK generation remains on hold.

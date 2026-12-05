@@ -424,6 +424,19 @@ class NativePilotController extends ChangeNotifier with WidgetsBindingObserver {
     }
     return result;
   }
+  Future<List<Map<String,dynamic>>> assistantMemory() async {
+    if(!connected||me['role']!='owner')return [];
+    return _items(await _api('/v1/assistant/memory'),'memories');
+  }
+  Future<void> rememberNote(String note) async {
+    await _api('/v1/assistant/memory',method:'POST',body:{'note':note});
+  }
+  Future<void> forgetNote(String id) async {
+    if(!RegExp(r'^[0-9a-f-]{36}$').hasMatch(id)) {
+      throw const PilotFailure('Invalid memory identifier.');
+    }
+    await _api('/v1/assistant/memory/'+Uri.encodeComponent(id),method:'DELETE');
+  }
   Future<List<Map<String,dynamic>>> conversationLinks() async {
     if (!connected || me['role'] != 'owner') return [];
     return _items(await _api('/v1/conversation-links'), 'links');
