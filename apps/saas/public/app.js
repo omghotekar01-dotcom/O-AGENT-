@@ -421,7 +421,7 @@ async function loadConversations(){
     targets.forEach(node=>node.replaceChildren());
     for(const provider of directory.providers||[]){
       const online=provider.devices.filter(d=>d.online);
-      const node=entry(provider.label,online.length?online.map(d=>d.name).join(", ")+" · provider login not verified":"No online compatible worker",
+      const node=entry(provider.label,online.length?online.map(d=>d.name+(d.lastSuccessfulRunAt?" (last successful run "+dateText(d.lastSuccessfulRunAt)+")":" (no recent execution evidence)")).join(", ")+" · current provider login not verified":"No online compatible worker",
         online.length?"online":"offline");
       targets[0].append(node);
     }

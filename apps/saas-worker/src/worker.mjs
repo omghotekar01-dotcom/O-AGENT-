@@ -66,7 +66,7 @@ export class SignedCloudWorker {
     this.root=resolve(root);this.env={...env,OAGENT_WORKSPACE_ROOT:this.root};
     this.fetchImpl=fetchImpl;this.providerRunner=providerRunner;
     this.codexRunner=codexRunner;this.sessionReader=sessionReader;
-    this.localFetch=localFetch;this.localReady=false;
+    this.localFetch=localFetch;this.localReady=false;this.lastLocalCheck=-Infinity;
     this.lastSessionSync=-Infinity;this.now=now;this.wait=wait;
     this.renewIntervalMs=renewIntervalMs;this.revoked=false;
   }
@@ -96,6 +96,7 @@ export class SignedCloudWorker {
   async initialize(){
     const enrolledRoot=await realpath(this.root);
     if(this.env.OAGENT_ENABLE_LOCAL_AI==="1"){
+      this.lastLocalCheck=this.now();
       try{await checkLocalModel({env:this.env,fetchImpl:this.localFetch});this.localReady=true;}
       catch{this.localReady=false;console.warn("Local AI unavailable; not advertising local model capability.");}
     }
@@ -250,9 +251,21 @@ export class SignedCloudWorker {
       console.warn("Codex session listing unavailable on this worker; supervised operations remain available.");
     }
   }
+  async refreshLocalCapability(){
+    if(this.env.OAGENT_ENABLE_LOCAL_AI!=="1"||this.now()-this.lastLocalCheck<60000)return;
+    let ready=false;
+    try{await checkLocalModel({env:this.env,fetchImpl:this.localFetch});ready=true;}catch{}
+    if(ready!==this.localReady){
+      const root=await realpath(this.root);
+      await this.api("/v1/device/capabilities",{body:{capabilities:supported(this.env,ready),workspaceRoot:root}});
+      this.localReady=ready;
+    }
+    this.lastLocalCheck=this.now();
+  }
   async tick(){
     if(this.revoked)throw fail("Device identity revoked");
     await this.api("/v1/device/heartbeat");
+    await this.refreshLocalCapability();
     const {run}=await this.api("/v1/device/claim");
     if(!run){
       await this.syncSavedSessions();

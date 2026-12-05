@@ -209,6 +209,29 @@ class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
     }catch(e){if(mounted&&scoped)setState(()=>error=pilotFriendlyError(e));}
     finally{if(mounted)setState(()=>sending=false);}
   }
+  Future<void> restoreRun()async{
+    if(sending||!scoped)return;
+    final recent=c.runs.take(30).toList();
+    if(recent.isEmpty){add(AssistantMessage('No recent workspace runs reported.'));return;}
+    final id=await showModalBottomSheet<String>(context:context,showDragHandle:true,builder:(ctx)=>SafeArea(
+      child:ListView(children:[
+        const ListTile(title:Text('Restore a real recent run'),subtitle:Text('View the original request and result. No actions are replayed.')),
+        for(final run in recent)ListTile(
+          title:Text(pilotCapabilityLabel(run['kind']?.toString()??'')),
+          subtitle:Text([run['status'],run['updated_at']].join(' · ')),
+          onTap:()=>Navigator.pop(ctx,run['id']?.toString())),
+      ])));
+    if(id==null||!mounted||!scoped)return;
+    try{
+      final detail=await c.runDetail(id);
+      if(!mounted||!scoped)return;
+      add(AssistantMessage(detail['prompt']?.toString()??'Stored request',user:true));
+      final message=AssistantMessage('Restored workspace run.',runId:id,
+        target:pilotCapabilityLabel(detail['kind']?.toString()??''));
+      message.detail=detail;
+      add(message);
+    }catch(e){if(mounted&&scoped)setState(()=>error=pilotFriendlyError(e));}
+  }
   Future<void> memory()async{
     final notes=await Navigator.push<List<String>>(context,MaterialPageRoute(
       builder:(_)=>AssistantMemoryPage(pilot:c)));
@@ -307,6 +330,11 @@ class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
           if(m.error!=null)Text(m.error!,style:const TextStyle(color:Colors.red)),
           if(m.runId!=null)Wrap(spacing:6,children:[
             TextButton(onPressed:()=>widget.onRun(context,m.runId!),child:const Text('Run details')),
+            if(state=='completed')TextButton(onPressed:sending?null:()=>setState((){
+              final output=assistantRunText(m.detail);
+              attachment=output.length>2000?output.substring(0,2000):output;
+              attachmentName='Reviewed previous run excerpt';
+            }),child:const Text('Use result as context')),
             if(['waiting_for_approval','waiting_for_tool'].contains(state))
               TextButton(onPressed:(){widget.onOpenInbox();Navigator.pop(context);},child:const Text('Review approval')),
           ]),
@@ -320,7 +348,7 @@ class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
         orb(),const SizedBox(width:10),const Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,
           children:[Text('O-AGENT',style:TextStyle(fontWeight:FontWeight.w800)),
             Text('Private intelligence',style:TextStyle(fontSize:11))]))]),
-        actions:[if(c.me['role']=='owner')IconButton(tooltip:'Background monitoring',onPressed:sending?null:monitor,icon:const Icon(Icons.notifications_active_outlined)),if(c.me['role']=='owner')IconButton(tooltip:'Personal memory',onPressed:sending?null:memory,icon:const Icon(Icons.psychology_outlined)),IconButton(tooltip:'Refresh workspace',onPressed:()async{await c.refresh();await _poll();},
+        actions:[IconButton(tooltip:'Restore recent run',onPressed:sending?null:restoreRun,icon:const Icon(Icons.history)),if(c.me['role']=='owner')IconButton(tooltip:'Background monitoring',onPressed:sending?null:monitor,icon:const Icon(Icons.notifications_active_outlined)),if(c.me['role']=='owner')IconButton(tooltip:'Personal memory',onPressed:sending?null:memory,icon:const Icon(Icons.psychology_outlined)),IconButton(tooltip:'Refresh workspace',onPressed:()async{await c.refresh();await _poll();},
           icon:const Icon(Icons.refresh))]),
       body:!scoped?const Center(child:Text('Account or workspace changed. Reopen the assistant.')):
       SafeArea(child:Column(children:[

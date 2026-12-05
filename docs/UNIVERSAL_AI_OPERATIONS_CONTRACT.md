@@ -42,3 +42,6 @@ Owner-authored notes persist in PostgreSQL under tenant AND verified issuer/subj
 
 ## Reviewed multi-agent plans and background failure monitoring
 The owner can submit two or three distinct read-only destinations in one atomic tenant transaction; each step retains its own exact approval. A bounded request ID prevents duplicate steps when replaying the same API request. This is reviewed fan-out, not autonomous dependency scheduling or model-directed execution. Tenant failure-alert opt-in uses existing subscribed browser push for signed failed-run completion reports while the backend is available. No prompt or file details on the notification. This does not yet cover arbitrary external GitHub/provider jobs, worker-offline detection or native push delivery.
+
+## Connection evidence and restoring runs
+The conversation directory shows historical successful signed executions by exact worker/provider; it does not claim current third-party authentication. Enabled local Ollama is periodically rechecked and its capability is withdrawn on failed probes. The native assistant can explicitly restore a recent authorized workspace run and attach its reviewed result excerpt to a new request. This is user-reviewed cross-agent context transfer, not autonomous chaining or full transcript memory.
