@@ -13,6 +13,7 @@ import {exportOwnerData} from "../src/export.mjs";
 import {listProviderSessions,providerSessionHistory} from "../src/provider-sessions.mjs";
 import {saveConversationLink,listConversationLinks,removeConversationLink} from "../src/conversation-links.mjs";
 import {saveAssistantMemory,listAssistantMemory,removeAssistantMemory} from "../src/assistant-memory.mjs";
+import {assistantMonitor,setAssistantMonitor} from "../src/assistant-orchestration.mjs";
 
 test("PostgreSQL enforces tenant isolation, signed device enrollment and one-time approvals",
   {timeout:45000,skip:!process.env.OAGENT_TEST_DATABASE_URL},async()=>{
@@ -23,7 +24,7 @@ test("PostgreSQL enforces tenant isolation, signed device enrollment and one-tim
       const versions=await admin.query(
         "SELECT name,length(checksum) AS length FROM schema_migrations ORDER BY name");
       assert.deepEqual(versions.rows.map(x=>x.name),
-        ["001_init.sql","002_legacy_upgrade.sql","003_team_workspaces.sql","004_codex_sessions.sql","005_codex_health.sql","006_conversation_links.sql","007_assistant_memory.sql"]);
+        ["001_init.sql","002_legacy_upgrade.sql","003_team_workspaces.sql","004_codex_sessions.sql","005_codex_health.sql","006_conversation_links.sql","007_assistant_memory.sql","008_assistant_monitor.sql"]);
       assert.ok(versions.rows.every(x=>x.length===64));
       await admin.query("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='oagent_test_runtime') THEN CREATE ROLE oagent_test_runtime LOGIN PASSWORD 'temporary-testing-password' NOSUPERUSER NOBYPASSRLS; END IF; END $$");
       await admin.query("GRANT USAGE ON SCHEMA public TO oagent_test_runtime");
@@ -190,6 +191,10 @@ test("PostgreSQL enforces tenant isolation, signed device enrollment and one-tim
         assert.equal((await withIdentity(pool,owner,listConversationLinks)).length,1);
         assert.deepEqual(await withIdentity(pool,stranger,listConversationLinks),[]);
         await assert.rejects(()=>withIdentity(pool,stranger,(c,t)=>removeConversationLink(c,t,stranger.subject,saved.link.id)),/not found/);
+        assert.equal((await withIdentity(pool,owner,assistantMonitor)).failureAlerts,false);
+        await withIdentity(pool,owner,(c,t)=>setAssistantMonitor(c,t,owner,{failureAlerts:true}));
+        assert.equal((await withIdentity(pool,owner,assistantMonitor)).failureAlerts,true);
+        assert.equal((await withIdentity(pool,stranger,assistantMonitor)).failureAlerts,false);
         const memory=await withIdentity(pool,owner,(c,t)=>saveAssistantMemory(c,t,owner,{note:"Use the approved project branch"}));
         const repeated=await withIdentity(pool,owner,(c,t)=>saveAssistantMemory(c,t,owner,{note:"Use the approved project branch"}));
         assert.equal(repeated.reused,true);assert.equal(repeated.memory.id,memory.memory.id);

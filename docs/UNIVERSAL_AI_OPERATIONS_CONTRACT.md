@@ -39,3 +39,6 @@ Native assistant presents a conversational timeline, gradient orb, actual worksp
 
 ## Explicit persistent memory and text attachments
 Owner-authored notes persist in PostgreSQL under tenant AND verified issuer/subject FORCE-RLS, with bounded storage, export and deletion. The mobile assistant lets the owner review, delete and select notes for one prompt. No automatic provider or model access to notes. Small UTF-8 attachments are read on-device and sent only as part of the exact reviewed 4000-character prompt. This is not PDF/image reasoning or arbitrary file upload. Database migration 007 is additive. APK generation remains on hold.
+
+## Reviewed multi-agent plans and background failure monitoring
+The owner can submit two or three distinct read-only destinations in one atomic tenant transaction; each step retains its own exact approval. A bounded request ID prevents duplicate steps when replaying the same API request. This is reviewed fan-out, not autonomous dependency scheduling or model-directed execution. Tenant failure-alert opt-in uses existing subscribed browser push for signed failed-run completion reports while the backend is available. No prompt or file details on the notification. This does not yet cover arbitrary external GitHub/provider jobs, worker-offline detection or native push delivery.

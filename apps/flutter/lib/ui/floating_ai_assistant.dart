@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'remote_voice_draft.dart';
 import 'assistant_memory.dart';
@@ -142,6 +143,72 @@ class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
     if(value.length>4000){setState(()=>error='Shorten the draft before adding more text.');return;}
     draft.text=value;draft.selection=TextSelection.collapsed(offset:value.length);
   }
+  Future<void> monitor()async{
+    if(sending||!scoped)return;
+    try{
+      final state=await c.assistantMonitor();
+      if(!mounted||!scoped)return;
+      final enabled=state['failureAlerts']==true;
+      final value=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+        title:const Text('Background task monitoring'),
+        content:Text(enabled?'Failed-run alerts are enabled. Disable them?':
+          'Enable generic alerts when a signed worker reports a failed run. Requires browser push already configured and subscribed. The private backend must remain online.'),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
+          FilledButton(onPressed:()=>Navigator.pop(ctx,!enabled),child:Text(enabled?'Disable':'Enable'))]));
+      if(value==null||!mounted||!scoped)return;
+      await c.setAssistantMonitor(value);
+      if(mounted&&scoped)add(AssistantMessage(value?'Failed-run monitoring enabled. Browser subscription and delivery are separate.':'Failed-run monitoring disabled.'));
+    }catch(e){if(mounted&&scoped)setState(()=>error=pilotFriendlyError(e));}
+  }
+  Future<void> plan()async{
+    if(sending||!scoped||draft.text.trim().isEmpty||selectedMemory.isNotEmpty||attachment!=null)return;
+    final available=assistantTargets(c).where((t)=>t.kind!='workspace_inventory').toList();
+    if(available.length<2){setState(()=>error='A multi-agent plan needs two distinct online destinations.');return;}
+    final chosen=<String>{};
+    final instruction=draft.text.trim();
+    final picks=await showDialog<List<AssistantTarget>>(context:context,builder:(ctx)=>StatefulBuilder(
+      builder:(ctx,update)=>AlertDialog(title:const Text('Review multi-agent plan'),
+        content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+          const Text('Choose 2–3 destinations. Each receives the same reviewed read-only request, with an independent approval. No automatic handoff or sharing results.'),
+          const SizedBox(height:8),SelectableText(instruction),
+          for(final target in available)CheckboxListTile(value:chosen.contains(target.id),
+            title:Text(target.label),subtitle:Text((target.session?['cwd']??target.device['workspace_root']??'').toString()),
+            onChanged:(v)=>update((){if(v==true&&chosen.length<3){chosen.add(target.id);}else if(v!=true){chosen.remove(target.id);}})),
+        ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
+          FilledButton(onPressed:chosen.length<2?null:()=>Navigator.pop(ctx,available.where((t)=>chosen.contains(t.id)).toList()),
+            child:const Text('Create approval requests'))])));
+    if(picks==null||!mounted||!scoped)return;
+    setState(()=>sending=true);
+    try{
+      final current=assistantTargets(c);
+      final steps=<Map<String,dynamic>>[];
+      for(final old in picks){
+        final fresh=current.where((t)=>t.id==old.id).firstOrNull;
+        if(fresh==null||fresh.label!=old.label||
+          fresh.session?['cwd']!=old.session?['cwd']||fresh.device['workspace_root']!=old.device['workspace_root']){
+          throw const PilotFailure('One plan destination changed. Review all steps again.');
+        }
+        steps.add({'deviceId':fresh.device['id'],'kind':fresh.kind,'mode':'read_only',
+          'cwd':fresh.session?['cwd']??fresh.device['workspace_root'],'prompt':instruction,
+          if(fresh.session!=null)'sessionId':fresh.session!['sessionId']});
+      }
+      final random=Random.secure();
+      final id=List.generate(24,(_)=>random.nextInt(256).toRadixString(16).padLeft(2,'0')).join();
+      final response=await c.requestAssistantPlan(steps,requestId:id);
+      if(!mounted||!scoped)return;
+      final runs=response['runs'];
+      add(AssistantMessage(instruction,user:true));
+      draft.clear();
+      if(runs is List){
+        for(var i=0;i<runs.length&&i<picks.length;i++){
+          final run=runs[i];
+          if(run is Map&&run['runId'] is String)add(AssistantMessage('Plan step recorded.',runId:run['runId'] as String,target:picks[i].label));
+        }
+      }
+      await _poll();
+    }catch(e){if(mounted&&scoped)setState(()=>error=pilotFriendlyError(e));}
+    finally{if(mounted)setState(()=>sending=false);}
+  }
   Future<void> memory()async{
     final notes=await Navigator.push<List<String>>(context,MaterialPageRoute(
       builder:(_)=>AssistantMemoryPage(pilot:c)));
@@ -253,7 +320,7 @@ class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
         orb(),const SizedBox(width:10),const Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,
           children:[Text('O-AGENT',style:TextStyle(fontWeight:FontWeight.w800)),
             Text('Private intelligence',style:TextStyle(fontSize:11))]))]),
-        actions:[if(c.me['role']=='owner')IconButton(tooltip:'Personal memory',onPressed:sending?null:memory,icon:const Icon(Icons.psychology_outlined)),IconButton(tooltip:'Refresh workspace',onPressed:()async{await c.refresh();await _poll();},
+        actions:[if(c.me['role']=='owner')IconButton(tooltip:'Background monitoring',onPressed:sending?null:monitor,icon:const Icon(Icons.notifications_active_outlined)),if(c.me['role']=='owner')IconButton(tooltip:'Personal memory',onPressed:sending?null:memory,icon:const Icon(Icons.psychology_outlined)),IconButton(tooltip:'Refresh workspace',onPressed:()async{await c.refresh();await _poll();},
           icon:const Icon(Icons.refresh))]),
       body:!scoped?const Center(child:Text('Account or workspace changed. Reopen the assistant.')):
       SafeArea(child:Column(children:[
@@ -303,6 +370,7 @@ class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
               FilterChip(label:const Text('Context'),selected:includeStatus,
                 onSelected:sending?null:(v)=>setState(()=>includeStatus=v)),
               const Spacer(),
+              if(c.me['role']=='owner')IconButton(tooltip:'Create multi-agent plan',onPressed:sending?null:plan,icon:const Icon(Icons.hub_outlined)),
               FilledButton(onPressed:sending?null:send,child:sending?
                 const SizedBox(width:18,height:18,child:CircularProgressIndicator(strokeWidth:2)):
                 const Icon(Icons.arrow_upward)),

@@ -62,7 +62,7 @@ export async function pushStatus(client){
     "SELECT count(*)::int AS count FROM push_subscriptions");
   return {subscribedDevices:rows[0].count};
 }
-export async function notifyTenant(pool,tenantId,config,{send=webpush.sendNotification}={}){
+export async function notifyTenant(pool,tenantId,config,{send=webpush.sendNotification,kind="approval"}={}){
   if(!config.push)return {enabled:false,sent:0};
   const subscriptions=await withTenant(pool,tenantId,async client=>{
     const {rows}=await client.query(
@@ -72,9 +72,11 @@ export async function notifyTenant(pool,tenantId,config,{send=webpush.sendNotifi
   let sent=0;
   // Never include prompts, filenames, tokens, tenant IDs or tool arguments on
   // a phone lock screen. Owner must authenticate to review exact permissions.
-  const payload=JSON.stringify({type:"approval",title:"O-AGENT approval needed",
-    body:"Open your private command center to review a request",
-    url:"/?view=approvals"});
+  const payload=JSON.stringify(kind==="run_failed"
+    ?{type:"run_failed",title:"O-AGENT task needs attention",
+      body:"Open your private command center to inspect a failed run",url:"/?view=runs"}
+    :{type:"approval",title:"O-AGENT approval needed",
+      body:"Open your private command center to review a request",url:"/?view=approvals"});
   for(const sub of subscriptions){
     try{
       await send({endpoint:sub.endpoint,keys:{

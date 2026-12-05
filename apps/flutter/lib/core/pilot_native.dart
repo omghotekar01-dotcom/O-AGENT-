@@ -424,6 +424,17 @@ class NativePilotController extends ChangeNotifier with WidgetsBindingObserver {
     }
     return result;
   }
+  Future<Map<String,dynamic>> assistantMonitor() => _api('/v1/assistant/monitor');
+  Future<void> setAssistantMonitor(bool enabled) async {
+    await _api('/v1/assistant/monitor',method:'POST',body:{'failureAlerts':enabled});
+  }
+  Future<Map<String,dynamic>> requestAssistantPlan(List<Map<String,dynamic>> steps,
+      {required String requestId}) async {
+    if(!connected||me['role']!='owner')throw const PilotFailure('Owner access required for multi-agent plans.');
+    final result=await _api('/v1/assistant/plan',method:'POST',body:{'steps':steps,'requestId':requestId});
+    await refresh();
+    return result;
+  }
   Future<List<Map<String,dynamic>>> assistantMemory() async {
     if(!connected||me['role']!='owner')return [];
     return _items(await _api('/v1/assistant/memory'),'memories');

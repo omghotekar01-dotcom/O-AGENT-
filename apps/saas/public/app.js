@@ -870,6 +870,7 @@ $("enableAlerts").addEventListener("click",()=>{
 });
 if("serviceWorker" in navigator){
   navigator.serviceWorker.addEventListener("message",event=>{
+    if(event.data?.type==="oagent-review-runs"){navigate("runs");void refresh();}
     if(event.data?.type==="oagent-review-approvals"){
       navigate("approvals");void refresh();
     }

@@ -16,6 +16,7 @@ import {tenantUsage} from "./billing.mjs";
 import {listProviderSessions,providerSessionHistory} from "./provider-sessions.mjs";
 import {sessionDirectory} from "./session-directory.mjs";
 import {listAssistantMemory,saveAssistantMemory,removeAssistantMemory} from "./assistant-memory.mjs";
+import {createAssistantPlan,assistantMonitor,setAssistantMonitor} from "./assistant-orchestration.mjs";
 import {listConversationLinks,saveConversationLink,removeConversationLink} from "./conversation-links.mjs";
 import {storeCodexSessions,listCodexSessions} from "./codex-sessions.mjs";
 import {listWorkspaces,listTeamMembers,createTeamInvite,redeemTeamInvite,removeTeamMember,renameWorkspace} from "./team.mjs";
@@ -218,8 +219,14 @@ export function makeSaasServer({config,pool,authenticate,now=()=>Date.now()}){
           const id=runLease[1],op=runLease[2];
           if(op==="renew")return reply(res,200,
             await call(c=>renewLease(c,device.deviceId,id,data.leaseToken)));
-          if(op==="complete")return reply(res,200,
-            await call((c,t)=>finishRun(c,t,device.deviceId,id,data)));
+          if(op==="complete"){
+            const completed=await call((c,t)=>finishRun(c,t,device.deviceId,id,data));
+            reply(res,200,completed);
+            if(completed.status==="failed")void call(c=>assistantMonitor(c))
+              .then(settings=>settings.failureAlerts?notifyTenant(pool,device.tenantId,config,{kind:"run_failed"}):null)
+              .catch(()=>{});
+            return;
+          }
           if(op==="approvals"){
             const item=await call((c,t)=>requestToolApproval(c,t,device.deviceId,id,data));
             reply(res,201,item);
@@ -333,6 +340,20 @@ export function makeSaasServer({config,pool,authenticate,now=()=>Date.now()}){
         await asTenant((c,t)=>revokeDevice(c,t,identity.subject,revoke[1])));
       if(method==="GET"&&path==="/v1/session-directory")
         return reply(res,200,await asTenant(sessionDirectory,"viewer"));
+      if(method==="GET"&&path==="/v1/assistant/monitor")
+        return reply(res,200,await asTenant(assistantMonitor,"owner"));
+      if(method==="POST"&&path==="/v1/assistant/monitor"){
+        assertJson(req);const data=objectJson(await bytes(req,1000));
+        return reply(res,200,await asTenant((c,t)=>setAssistantMonitor(c,t,identity,data),"owner"));
+      }
+      if(method==="POST"&&path==="/v1/assistant/plan"){
+        assertJson(req);const data=objectJson(await bytes(req,50000));
+        let tenant;
+        const result=await asTenant((c,t)=>{tenant=t;return createAssistantPlan(c,t,identity,data);},"owner");
+        reply(res,201,result);
+        if(result.runs.some(r=>!r.reused))void notifyTenant(pool,tenant,config).catch(()=>{});
+        return;
+      }
       if(method==="GET"&&path==="/v1/assistant/memory")
         return reply(res,200,{memories:await asTenant(listAssistantMemory,"owner")});
       if(method==="POST"&&path==="/v1/assistant/memory"){
