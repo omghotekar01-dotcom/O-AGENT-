@@ -151,3 +151,42 @@ created automatically.
 The installed older APK remains unchanged until a new consolidated debug
 APK is installed. Physical phone sign-in and live Windows Codex acceptance
 are separate, still unverified release gates.
+
+### Consolidated Android 0.21.0 test candidate — existing Windows installation
+
+Use the existing enrolled repository, not a fresh ZIP. Stop the current signed
+worker with Ctrl+C in its launcher window, and use STOP-O-AGENT.cmd to stop the
+recorded legacy gateway and its visible trusted helper. Pull this feature branch
+using git pull --ff-only; preserve local edits and all credentials. Run
+ENABLE-ONE-TAP-CONTROL.cmd once if the local owner has not already opted in.
+Double-click START-O-AGENT.cmd. Confirm all readiness messages and inspect
+tailscale serve status. The existing native route :8443 -> local 8787 and
+remote route :8444 -> local 8788 should remain private; unrelated :443 remains
+untouched. The launcher does not force a route over a conflicting service.
+
+Sign in with the existing native account using the main :8443 address; if a
+first enrollment is needed, inspect and approve the displayed worker fingerprint.
+For desktop screen/input, use the Remote tab and separate existing gateway owner
+token with :8444. On the PC, open http://127.0.0.1:8788, authenticate, select
+Live desktop and explicitly share the desired screen. Keep the visible input
+helper and PC awake. The phone must activate Control. For image paste, use
+the updated Windows helper and native app together; review the selected image
+and restore control after the picker. Browser/Windows consent is not bypassed.
+
+Optional local AI: install Ollama yourself and configure its daemon to run
+locally with OLLAMA_NO_CLOUD=1 and a loopback listener. Restart the daemon,
+choose an installed compatible GGUF tag, and confirm ollama list. In the
+PowerShell window starting the launcher, set OAGENT_ENABLE_LOCAL_AI=1,
+OLLAMA_NO_CLOUD=1 and OAGENT_LOCAL_MODEL to that exact tag. The worker
+checks the installed local model and advertises its capability only if ready.
+Persist those variables via Windows user environment settings only if desired.
+The launcher inherits the configured environment. No model is downloaded
+automatically and no API subscription is purchased. Claude/Copilot require
+their separate authorized SDK configurations and provider terms; do not
+enable paid usage without understanding your account limits. A private saved
+ChatGPT link is not a provider API connection. Failure alerts require the
+existing browser push subscription plus the assistant monitor opt-in.
+
+The candidate is not a 100% complete release. CI debug APK signing may differ
+from an older installed debug APK; never remove the existing app until you
+have verified the new artifact and can recover login/remote configuration.
