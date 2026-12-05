@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import '../core/controller.dart';
 import '../core/api_client.dart';
+import 'remote_voice_draft.dart';
 
 /// Fullscreen viewer for an explicitly shared Windows desktop. Touch input is
 /// DISABLED until a locally trusted visible companion is explicitly activated
@@ -24,7 +25,6 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
   Uint8List? _frame;
   Map<String, dynamic>? _sharing;
   Map<String, dynamic>? _input;
-  final _text = TextEditingController();
   bool _loading = false;
   bool _control = false;
   bool _sending = false;
@@ -69,7 +69,6 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
     }
     _poller?.cancel();
     _actions.clear();
-    _text.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
@@ -274,45 +273,18 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
     _send({'type': 'move', 'dx': dx, 'dy': dy});
   }
 
-  void _typeOnDesktop({bool submit = false}) {
-    _text.clear();
-    showModalBottomSheet<void>(
+  Future<void> _typeOnDesktop({bool submit = false, bool voice = false}) async {
+    if (!_control || !_paired || !_fresh) return;
+    final client = widget.controller.client;
+    final value = await showModalBottomSheet<String>(
       context: context, isScrollControlled: true, showDragHandle: true,
-      builder: (sheet) => Padding(
-        padding: EdgeInsets.fromLTRB(18, 12, 18,
-          MediaQuery.viewInsetsOf(sheet).bottom + 22),
-        child: Column(mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(submit ? 'Send a prompt to the focused AI app'
-              : 'Type into the focused laptop window',
-              style: const TextStyle(fontSize: 18,
-                fontWeight: FontWeight.w700)),
-            const SizedBox(height: 8),
-            Text(submit
-              ? 'First tap the actual ChatGPT, VS Code, Copilot or other text '
-                'field on the shared screen. The phone will type this prompt '
-                'and press Enter. Review the exact text before sending.'
-              : 'Only ordinary text. Do not enter passwords, API keys, payment '
-                'details or sensitive data.',
-              style: const TextStyle(fontSize: 12)),
-            TextField(controller: _text, maxLength: 300, autofocus: true,
-              decoration: const InputDecoration(hintText: 'Text to type on laptop'),
-              minLines: 1, maxLines: 3),
-            FilledButton.icon(
-              onPressed: () {
-                final value = _text.text;
-                Navigator.pop(sheet);
-                if (value.isNotEmpty) {
-                  _send({'type': 'text', 'text': value});
-                  if (submit) _send({'type': 'key', 'key': 'enter'});
-                }
-              },
-              icon: const Icon(Icons.keyboard),
-              label: Text(submit ? 'Send prompt & Enter' : 'Type on laptop')),
-          ],
-        )),
+      builder: (sheet) => RemoteVoiceDraft(submit: submit, voice: voice),
     );
+    if (!mounted || client != widget.controller.client ||
+        !_control || !_paired || !_fresh || value == null || value.isEmpty) return;
+    await _send({'type': 'text', 'text': value});
+    // Voice and typed prompts are intentionally text-only here. Use the
+    // existing explicit Enter key after checking the focused desktop text.
   }
 
   Future<void> _pasteImage() async {
@@ -514,6 +486,9 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
                       onPressed: () => _typeOnDesktop(submit: true),
                       icon: const Icon(Icons.send, size: 17),
                       label: const Text('Send prompt')),
+                    IconButton(tooltip: 'Dictate a prompt',
+                      onPressed: () => _typeOnDesktop(submit: true, voice: true),
+                      icon: const Icon(Icons.mic_none, color: Colors.white)),
                     TextButton.icon(
                       onPressed: _pastingImage ? null : _pasteImage,
                       icon: const Icon(Icons.image_outlined,

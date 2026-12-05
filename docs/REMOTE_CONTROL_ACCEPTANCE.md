@@ -149,3 +149,8 @@ does not guarantee every provider website accepts image paste, nor does
 it submit the image automatically. PDF/docx upload to third-party sites is
 not part of this functionality; test the image paste on real Chrome/Edge
 and VS Code before claiming compatibility.
+
+## Unified one-click startup and voice drafts
+`START-O-AGENT.cmd` now starts the existing configured legacy gateway on local 8788 and checks a separate private Tailscale HTTPS 8444 route. Existing routes on 443 and 8443 are left untouched; conflicts or failed local health prevent new route setup. The local dashboard opens for explicit screen selection; native account credentials remain separate from the previously configured legacy gateway owner token. If the older gateway is already running on a different port, stop that older gateway using its own stop shortcut before restarting. No screen capture starts without the browser picker, and the visible locally authorized input helper remains mandatory.
+
+Mobile 0.20.0 adds a microphone in the fullscreen control toolbar and text composer, with explicit user activation and on-device recognition requested. Results are drafts only: review and type, then press Enter independently on the remote keyboard. No background recording or automatic submission. Physical microphone permission, language model availability, route reachability and desktop capture still need acceptance testing.
