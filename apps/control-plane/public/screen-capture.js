@@ -10,13 +10,13 @@
   const context = canvas.getContext("2d");
   let media = null, lease = "", timer = null, busy = false, alive = false;
   let maxDimension = 1140, jpegQuality = .54, lastUploadMs = 0;
-  let nextPublishAt = 0, consecutiveThrottles = 0, transientFailures = 0;
+  let nextPublishAt = 0, consecutiveThrottles = 0, transientFailures = 0, expiresAt = 0;
   const info = text => { message.textContent = text; };
   const authHeaders = () => ({Authorization: "Bearer " + token.value.trim()});
   async function request(path, method = "GET", headers = {}, body) {
     const response = await fetch(path, {
       method, headers: {...authHeaders(), ...headers}, body, cache: "no-store",
-      credentials: "omit", redirect: "error",
+      credentials: "omit", redirect: "error", signal: AbortSignal.timeout(6000),
     });
     if (!response.ok) {
       const error = new Error("Backend returned HTTP " + response.status);
@@ -41,6 +41,7 @@
       try { await request("/api/screen/stop", "POST"); } catch {}
     }
     lease = ""; start.disabled = false; stop.disabled = true;
+    document.getElementById("duration").disabled = false;
     status.textContent = "Not sharing";
     busy = false;
   }
@@ -89,7 +90,7 @@
         jpegQuality = Math.min(.65, jpegQuality + .01);
       }
       info("Sharing selected screen · adaptive preview · upload " +
-        Math.round(lastUploadMs) + " ms");
+        Math.round(lastUploadMs) + " ms · until " + new Date(expiresAt).toLocaleTimeString());
     } catch (err) {
       if (err.status === 429) {
         // HTTP 429 is a temporary capture-rate throttle, not revoked
@@ -104,7 +105,7 @@
         return;
       }
       if (err.status === 502 || err.status === 503 ||
-          err.status === 504 || err.name === "TypeError") {
+          err.status === 504 || ["TypeError","TimeoutError","AbortError"].includes(err.name)) {
         transientFailures += 1;
         const delay = Math.min(5000, 400 * (2 ** Math.min(4, transientFailures - 1)));
         nextPublishAt = performance.now() + delay;
@@ -121,6 +122,8 @@
     if (token.value.trim().length < 24) return info("Enter your existing owner token.");
     if (!navigator.mediaDevices?.getDisplayMedia) return info("Screen selection requires a modern HTTPS browser.");
     start.disabled = true;
+    const durationMinutes = Number(document.getElementById("duration").value);
+    document.getElementById("duration").disabled = true;
     try {
       // The picker must originate directly from a user gesture. Do not
       // auto-start or silently request an additional display.
@@ -138,9 +141,11 @@
           displaySurface: ["monitor","window","browser"].includes(selected.displaySurface)
             ? selected.displaySurface : "unknown",
           sourceWidth: video.videoWidth,
-          sourceHeight: video.videoHeight,
+          sourceHeight: video.videoHeight, durationMinutes,
         }));
       lease = entry.captureToken;
+      expiresAt = Date.parse(entry.expiresAt);
+      maxDimension = 1140; jpegQuality = .54;
       nextPublishAt = 0;
       consecutiveThrottles = 0;
       transientFailures = 0;

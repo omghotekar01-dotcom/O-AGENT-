@@ -70,3 +70,33 @@ test("capture source type is validated for direct single-monitor screen touch",(
   sharing.stop();
   assert.equal(sharing.start().displaySurface,"unknown");
 });
+
+test("owner-selected long viewing duration is bounded and never renewed by frames",()=>{
+  let now=100000;const share=new ScreenShare({now:()=>now});
+  for(const durationMinutes of [0,31,481,"480",Infinity]){
+    assert.throws(()=>share.start({durationMinutes}),/duration/);
+  }
+  const started=share.start({durationMinutes:480});
+  assert.equal(started.durationMinutes,480);
+  assert.equal(started.reason,"waiting_for_first_frame");
+  now+=31*60*1000;
+  share.publish(started.captureToken,frame);
+  assert.equal(share.status().reason,"live");
+  assert.equal(share.status().expiresAt,started.expiresAt);
+  now+=4001;
+  assert.equal(share.status().reason,"stale_frame");
+  assert.throws(()=>share.frame(),/No fresh/);
+  share.publish(started.captureToken,frame);
+  assert.equal(share.status().fresh,true);
+  now=Date.parse(started.expiresAt);
+  assert.equal(share.status().reason,"expired");
+  assert.throws(()=>share.publish(started.captureToken,frame),/No active/);
+});
+test("long sharing can be explicitly stopped before expiry",()=>{
+  const share=new ScreenShare({now:()=>100000});
+  const started=share.start({durationMinutes:240});
+  share.publish(started.captureToken,frame);
+  assert.equal(share.stop().reason,"stopped");
+  assert.throws(()=>share.frame(),/No fresh/);
+  assert.throws(()=>share.publish(started.captureToken,frame),/No active/);
+});

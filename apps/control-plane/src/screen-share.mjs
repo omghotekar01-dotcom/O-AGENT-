@@ -3,7 +3,7 @@ import { DomainError } from "./core.mjs";
 
 const MAX_FRAME_BYTES = 240000;
 const FRAME_TTL_MS = 4000;
-const LEASE_TTL_MS = 30 * 60 * 1000;
+const SHARE_MINUTES = new Set([30,120,240,480]);
 const FRAME_GAP_MS = 180;
 
 /**
@@ -15,17 +15,21 @@ export class ScreenShare {
   constructor({ now = () => Date.now() } = {}) {
     this.now = now;
     this.active = null;
+    this.endedReason = "not_started";
   }
   status() {
     const s = this.active;
-    if (!s) return { supported: true, capturing: false, fresh: false };
-    if (this.now() > s.expiresAt) {
+    if (!s) return { supported: true, capturing: false, fresh: false, reason: this.endedReason };
+    if (this.now() >= s.expiresAt) {
       this.active = null;
-      return { supported: true, capturing: false, fresh: false };
+      this.endedReason = "expired";
+      return { supported: true, capturing: false, fresh: false, reason: this.endedReason };
     }
     return {
       supported: true, capturing: true,
       fresh: !!s.frame && this.now() - s.lastFrameAt < FRAME_TTL_MS,
+      reason: !s.frame ? "waiting_for_first_frame" : this.now() - s.lastFrameAt >= FRAME_TTL_MS ? "stale_frame" : "live",
+      durationMinutes: s.durationMinutes,
       startedAt: new Date(s.startedAt).toISOString(),
       displaySurface: s.displaySurface,
       sourceWidth: s.sourceWidth,
@@ -38,7 +42,8 @@ export class ScreenShare {
       mode: "view_only_consent_screen_frames",
     };
   }
-  start({displaySurface = "unknown", sourceWidth = 0, sourceHeight = 0} = {}) {
+  start({displaySurface = "unknown", sourceWidth = 0, sourceHeight = 0, durationMinutes = 30} = {}) {
+    if (!SHARE_MINUTES.has(durationMinutes)) throw new DomainError(400, "Choose a screen-share duration of 30, 120, 240 or 480 minutes");
     if (!["monitor", "window", "browser", "unknown"].includes(displaySurface) ||
       !Number.isSafeInteger(sourceWidth) || !Number.isSafeInteger(sourceHeight) ||
       sourceWidth < 0 || sourceWidth > 16000 ||
@@ -51,7 +56,7 @@ export class ScreenShare {
     const token = randomBytes(32).toString("base64url");
     const now = this.now();
     this.active = {
-      token, startedAt: now, expiresAt: now + LEASE_TTL_MS,
+      token, startedAt: now, durationMinutes, expiresAt: now + durationMinutes * 60 * 1000,
       lastFrameAt: 0, frame: null, sequence: 0,
       displaySurface, sourceWidth, sourceHeight,
       averageFrameGapMs: null,
@@ -59,8 +64,10 @@ export class ScreenShare {
     return { captureToken: token, ...this.status() };
   }
   stop() {
+    this.status();
+    if (this.active) this.endedReason = "stopped";
     this.active = null;
-    return { supported: true, capturing: false, fresh: false };
+    return this.status();
   }
   frame() {
     const status = this.status();

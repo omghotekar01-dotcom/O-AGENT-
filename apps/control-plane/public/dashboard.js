@@ -720,6 +720,7 @@ trackpad.addEventListener("keydown",event=>{
 // getDisplayMedia cannot be triggered silently from the phone/backend.
 let localCapture=null,localVideo=null,localCanvas=null,localCaptureLease="";
 let localCaptureTimer=null,localCaptureBusy=false,localRetryAt=0,localThrottles=0;
+let localMaxWidth=1080,localQuality=.50,localExpiresAt=0;
 function cleanupLocalCapture({revoke=false}={}){
   if(localCaptureTimer)clearInterval(localCaptureTimer);
   localCaptureTimer=null;
@@ -731,6 +732,7 @@ function cleanupLocalCapture({revoke=false}={}){
   localVideo=null;
   localCaptureBusy=false;
   $("desktopChooseScreen").disabled=false;
+  $("desktopDuration").disabled=false;
   if(revoke&&lease&&connected)void api("/api/screen/stop",{method:"POST"})
     .catch(()=>{});
 }
@@ -747,16 +749,16 @@ async function localFrameTick(){
   localCaptureBusy=true;
   try{
     const width=localVideo.videoWidth,height=localVideo.videoHeight;
-    const scale=Math.min(1,1080/width,720/height);
+    const scale=Math.min(1,localMaxWidth/width,720/height);
     localCanvas.width=Math.max(1,Math.floor(width*scale));
     localCanvas.height=Math.max(1,Math.floor(height*scale));
     localCanvas.getContext("2d").drawImage(localVideo,0,0,
       localCanvas.width,localCanvas.height);
-    const blob=await new Promise(resolve=>localCanvas.toBlob(resolve,"image/jpeg",.50));
+    const blob=await new Promise(resolve=>localCanvas.toBlob(resolve,"image/jpeg",localQuality));
     if(!blob)throw Error("Browser failed to encode shared screen");
-    if(blob.size>230000){localRetryAt=performance.now()+400;return;}
+    if(blob.size>230000){localMaxWidth=Math.max(480,Math.round(localMaxWidth*.8));localQuality=Math.max(.25,localQuality-.08);localRetryAt=performance.now()+400;return;}
     const res=await fetch("/api/screen/frame",{
-      method:"POST",cache:"no-store",credentials:"omit",redirect:"error",
+      method:"POST",cache:"no-store",credentials:"omit",redirect:"error",signal:AbortSignal.timeout(6000),
       headers:{authorization:"Bearer "+token,"content-type":"image/jpeg",
         "x-oagent-capture-token":localCaptureLease},
       body:blob,
@@ -780,14 +782,14 @@ async function localFrameTick(){
     localThrottles=0;
     localRetryAt=performance.now()+260;
     $("desktopCaptureHint").textContent=
-      "Sharing the selected screen from this laptop; press Stop or use the browser indicator to revoke it.";
+      "Sharing until "+new Date(localExpiresAt).toLocaleTimeString()+"; press Stop or use the browser indicator to revoke it.";
   }catch(error){
-    if(error.name==="TypeError"){
+    if(["TypeError","TimeoutError","AbortError"].includes(error.name)){
       localRetryAt=performance.now()+1500;
       $("desktopCaptureHint").textContent="Screen network interrupted; retrying.";
     }else{
       $("desktopCaptureHint").textContent="Capture stopped: "+error.message;
-      cleanupLocalCapture({revoke:true});
+      cleanupLocalCapture({revoke:false});
     }
   }finally{localCaptureBusy=false;}
 }
@@ -804,6 +806,7 @@ $("desktopChooseScreen").addEventListener("click",async()=>{
     notice("Screen picking is unavailable. Open this dashboard on the actual laptop, using Chrome/Edge over localhost or HTTPS.");
     return;
   }
+  const durationMinutes=Number($("desktopDuration").value);
   try{
     // Call directly inside this click handler: browsers require user gesture.
     const media=await navigator.mediaDevices.getDisplayMedia({
@@ -822,9 +825,12 @@ $("desktopChooseScreen").addEventListener("click",async()=>{
     const selected=["monitor","window","browser"].includes(surface)?surface:"unknown";
     const start=await api("/api/screen/start",{method:"POST",body:{
       displaySurface:selected,
-      sourceWidth:localVideo.videoWidth,sourceHeight:localVideo.videoHeight,
+      sourceWidth:localVideo.videoWidth,sourceHeight:localVideo.videoHeight,durationMinutes,
     }});
     localCaptureLease=start.captureToken;
+    localExpiresAt=Date.parse(start.expiresAt);
+    localMaxWidth=1080;localQuality=.50;
+    $("desktopDuration").disabled=true;
     localCanvas=document.createElement("canvas");
     localRetryAt=0;localThrottles=0;
     $("desktopChooseScreen").disabled=true;
