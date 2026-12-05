@@ -22,3 +22,8 @@ One native phone application that manages owned AI work, authorized computers, p
 
 ## Release policy
 Backend-only MCP updates do not require a new APK. Verify CI and actual authenticated provider connectivity before labeling these integrations usable. Do not expose private pilot over unauthenticated public networking.
+
+## Local AI execution increment
+The signed worker now supports opt-in `local_ai_turn` tasks through a locally installed Ollama GGUF model. They use existing durable runs, explicit owner approval, signed worker leases, progress and bounded results. No tool calls, file access, session continuation, planning loop or automatic model downloads are provided. The browser and MCP can request this operation; mobile-native selection and real-model acceptance remain open.
+
+On the same machine as the worker, install Ollama and a compatible local GGUF model, enable Ollama local-only mode (`OLLAMA_NO_CLOUD=1` on the **daemon**, restart and check its logs), and keep the service bound to loopback. Set `OAGENT_ENABLE_LOCAL_AI=1`, `OLLAMA_NO_CLOUD=1` and `OAGENT_LOCAL_MODEL=llama3.2:3b` in the worker environment (use the exact installed tag). The worker cannot independently attest the daemon's cloud configuration; its own loopback restriction and installed-model check complement, not replace, the operator's offline configuration. Restart the enrolled worker. No new model credentials or paid API are required. Prompts and bounded results are still persisted by the existing private control plane. Do not enable on an untrusted or public machine. See https://docs.ollama.com/faq and https://docs.ollama.com/api/generate.

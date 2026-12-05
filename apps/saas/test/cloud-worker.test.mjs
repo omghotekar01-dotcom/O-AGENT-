@@ -213,3 +213,35 @@ test("worker rate-limits very long native progress without inventing completion"
     assert.equal(events.at(-1).kind,"status");
   }finally{await rm(folder,{recursive:true,force:true});}
 });
+
+test("verified local model runs approved text via loopback and durable signed worker completion",async()=>{
+  const folder=await mkdtemp(join(tmpdir(),"oagent-local-model-"));
+  try{
+    const requests=[],local=[];
+    const model="llama3.2:3b";
+    const worker=new SignedCloudWorker({
+      origin:"https://agents.example",deviceId:randomUUID(),
+      privateKeyPem:generateDeviceKeys().privateKeyPem,root:folder,
+      env:{OAGENT_ENABLE_LOCAL_AI:"1",OAGENT_LOCAL_MODEL:model,OLLAMA_NO_CLOUD:"1"},
+      localFetch:async(url,opts)=>{
+        assert.match(url,/^http:\/\/127\.0\.0\.1:11434\/api\//);
+        local.push(url);
+        if(url.endsWith("/tags"))return Response.json({models:[{name:model,size:1000,digest:"a".repeat(64),details:{format:"gguf"}}]});
+        assert.equal(JSON.parse(opts.body).prompt,"Explain this idea");
+        return Response.json({model,done:true,response:"Local answer",done_reason:"stop"});
+      },
+      fetchImpl:async(url,opts)=>{
+        requests.push({path:new URL(url).pathname,body:JSON.parse(opts.body.toString())});
+        return Response.json({ok:true});
+      },
+    });
+    await worker.initialize();
+    assert.ok(requests[0].body.capabilities.includes("local_ai_turn"));
+    const result=await worker.execute({id:randomUUID(),leaseToken:randomUUID(),kind:"local_ai_turn",
+      mode:"read_only",cwd:folder,prompt:"Explain this idea",session_id:null});
+    assert.equal(result.completed,true);
+    assert.equal(requests.at(-1).body.result.response,"Local answer");
+    assert.equal(local.filter(x=>x.endsWith("/generate")).length,1);
+    assert.equal(requests.filter(x=>x.path.endsWith("/approvals")).length,0);
+  }finally{await rm(folder,{recursive:true,force:true});}
+});

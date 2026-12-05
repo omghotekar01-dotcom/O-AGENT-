@@ -23,6 +23,7 @@ const TOOL_NAMES={
   claude_agent_turn:"Claude Agent SDK",
   copilot_sdk_turn:"GitHub Copilot SDK",
   codex_cli_turn:"OpenAI Codex CLI",
+  local_ai_turn:"O-AGENT Local AI (read-only)",
 };
 const statusText=status=>String(status||"unknown").replaceAll("_"," ");
 const dateText=value=>{
@@ -366,6 +367,8 @@ async function startSupervisedRun(event){
   const mode=$("modeSelect").value,prompt=$("prompt").value.trim(),
     cwd=$("cwd").value.trim(),sessionId=$("sessionId").value.trim();
   if(!deviceId||!kind)throw Error("Select an online compatible device.");
+  if(kind==="local_ai_turn"&&(mode!=="read_only"||sessionId))
+    throw Error("Local AI only accepts fresh read-only text tasks.");
   const selected=state.devices.find(x=>x.id===deviceId);
   if(!fresh(selected)||!selected.capabilities?.includes(kind))
     throw Error("Device is not online or no longer supports the selected provider.");

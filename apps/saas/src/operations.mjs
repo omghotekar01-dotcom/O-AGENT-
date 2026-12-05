@@ -5,7 +5,7 @@ import {hexSha256,sha256,parseEd25519PublicKey} from "./device-crypto.mjs";
 export const httpError=(status,message)=>Object.assign(Error(message),{status});
 const ID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const RUN_KINDS=new Set(["workspace_inventory","claude_agent_turn",
-  "copilot_sdk_turn","codex_cli_turn"]);
+  "copilot_sdk_turn","codex_cli_turn","local_ai_turn"]);
 const MODES=new Set(["read_only","workspace_write"]);
 export const isUUID=s=>typeof s==="string"&&ID.test(s);
 export function actionDigest({deviceId,kind,mode,prompt,cwd,sessionId=null}) {
@@ -155,6 +155,8 @@ export async function createRun(client,tenantId,subject,body,requestKey,
   if(cwd && !/^(?:[A-Za-z]:[\\/]|\/)/.test(cwd))
     throw httpError(400,"Workspace must be an absolute enrolled directory");
   const sessionId=body.sessionId??null;
+  if(kind==="local_ai_turn"&&(mode!=="read_only"||sessionId!=null))
+    throw httpError(400,"Local AI only accepts fresh read-only text tasks");
   if(sessionId!=null && (typeof sessionId!=="string" ||
       !/^[A-Za-z0-9_-]{8,120}$/.test(sessionId)))
     throw httpError(400,"Invalid native provider session ID");

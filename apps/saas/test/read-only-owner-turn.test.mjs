@@ -15,7 +15,7 @@ function database() {
       calls.push({sql,params});
       if(sql.includes("SELECT capabilities,workspace_root FROM devices"))
         return {rows:[{capabilities:[
-          "workspace_inventory","claude_agent_turn","copilot_sdk_turn",
+          "workspace_inventory","claude_agent_turn","copilot_sdk_turn","local_ai_turn",
         ],workspace_root:"/trusted"}],rowCount:1};
       if(sql.includes("SELECT count(*) FILTER"))
         return {rows:[{pending:0,daily:0}],rowCount:1};
@@ -84,4 +84,16 @@ test("unverified, offline and missing-capability workers remain blocked before a
     payload("codex_cli_turn"),requestKey,{ownerInitiated:true}),
     {status:400});
   assert.equal(queries(calls,"INSERT INTO runs(").length,0);
+});
+
+test("local AI is a distinct supervised task; no automatic owner approval or write mode",async()=>{
+  const {client,calls}=database();
+  const result=await createRun(client,tenantId,"owner",payload("local_ai_turn"),requestKey,{ownerInitiated:true});
+  assert.equal(result.status,"waiting_for_approval");
+  assert.equal(queries(calls,"INSERT INTO approvals").length,1);
+  for(const p of [payload("local_ai_turn","workspace_write"),{...payload("local_ai_turn"),sessionId:"guessed-session"}]){
+    const db=database();
+    await assert.rejects(createRun(db.client,tenantId,"owner",p,requestKey),{status:400});
+    assert.equal(db.calls.length,0);
+  }
 });

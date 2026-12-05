@@ -7,6 +7,7 @@ import {runProviderTurn} from "../../gateway/src/provider-turn.mjs";
 import {runCodexTurn} from "../../gateway/src/codex-turn.mjs";
 import {discoverStoredCodexSessions} from "../../gateway/src/codex-session-discovery.mjs";
 import {readIdentity} from "./enroll.mjs";
+import {checkLocalModel,runLocalModel} from "./local-model.mjs";
 
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const fail=message=>Object.assign(Error(message),{safe:true});
@@ -44,11 +45,12 @@ async function inventory(root){
   }
   return {root,entries};
 }
-function supported(env) {
+function supported(env,localReady=false) {
   return ["workspace_inventory",
     ...(env.OAGENT_ENABLE_CLAUDE_AGENT_SDK==="1"?["claude_agent_turn"]:[]),
     ...(env.OAGENT_ENABLE_COPILOT_SDK==="1"?["copilot_sdk_turn"]:[]),
     ...(env.OAGENT_ENABLE_CODEX_LOCAL_SYNC==="1"?["codex_cli_turn"]:[]),
+    ...(localReady?["local_ai_turn"]:[]),
   ];
 }
 /** Dedicated one-tenant worker; never share its filesystem or provider login
@@ -57,13 +59,14 @@ function supported(env) {
 export class SignedCloudWorker {
   constructor({origin,deviceId,privateKeyPem,root,env=process.env,
     fetchImpl=fetch,providerRunner=runProviderTurn,codexRunner=runCodexTurn,
-    sessionReader=discoverStoredCodexSessions,
+    sessionReader=discoverStoredCodexSessions,localFetch=fetch,
     now=()=>Date.now(),wait=sleep,renewIntervalMs=30000}){
     this.origin=safeUrl(origin);
     this.deviceId=deviceId;this.privateKeyPem=privateKeyPem;
     this.root=resolve(root);this.env={...env,OAGENT_WORKSPACE_ROOT:this.root};
     this.fetchImpl=fetchImpl;this.providerRunner=providerRunner;
     this.codexRunner=codexRunner;this.sessionReader=sessionReader;
+    this.localFetch=localFetch;this.localReady=false;
     this.lastSessionSync=-Infinity;this.now=now;this.wait=wait;
     this.renewIntervalMs=renewIntervalMs;this.revoked=false;
   }
@@ -92,8 +95,12 @@ export class SignedCloudWorker {
   }
   async initialize(){
     const enrolledRoot=await realpath(this.root);
+    if(this.env.OAGENT_ENABLE_LOCAL_AI==="1"){
+      try{await checkLocalModel({env:this.env,fetchImpl:this.localFetch});this.localReady=true;}
+      catch{this.localReady=false;console.warn("Local AI unavailable; not advertising local model capability.");}
+    }
     await this.api("/v1/device/capabilities",
-      {body:{capabilities:supported(this.env),workspaceRoot:enrolledRoot}});
+      {body:{capabilities:supported(this.env,this.localReady),workspaceRoot:enrolledRoot}});
   }
   async execute(run){
     if(!run?.id||!run.leaseToken)throw fail("Missing server-issued run lease");
@@ -174,6 +181,9 @@ export class SignedCloudWorker {
           result=await this.providerRunner(task,{
             ...callbacks,importSdk:specifier=>import(specifier),
           });
+        }else if(run.kind==="local_ai_turn"){
+          if(!this.localReady)throw fail("Local AI was not verified at worker startup");
+          result=await runLocalModel(task,{...callbacks,fetchImpl:this.localFetch});
         }else if(run.kind==="codex_cli_turn"){
           result=await this.codexRunner(task,callbacks);
         }else throw fail("Worker cannot execute this task kind");
@@ -223,7 +233,7 @@ export class SignedCloudWorker {
         await this.api("/v1/device/capabilities",{
           body:{capabilities:supported({
             ...this.env,OAGENT_ENABLE_CODEX_LOCAL_SYNC:"1",
-          }),workspaceRoot:root},
+          },this.localReady),workspaceRoot:root},
         });
         this.env.OAGENT_ENABLE_CODEX_LOCAL_SYNC="1";
       }

@@ -15,7 +15,7 @@ const content=result=>({content:[{type:"text",text:JSON.stringify(result)}]});
  */
 export function createMcp({pool,config}){
   return createMcpHandler(({authInfo})=>{
-    const server=new McpServer({name:"o-agent",version:"0.4.0"});
+    const server=new McpServer({name:"o-agent",version:"0.5.0"});
     const identity={issuer:config.issuer,subject:authInfo?.clientId,
       scopes:new Set(authInfo?.scopes||[])};
     const workspace=z.string().uuid().optional().describe("Authorized O-AGENT workspace ID. Omit only for your personal workspace.");
@@ -87,7 +87,7 @@ export function createMcp({pool,config}){
         workspaceId:workspace,
         deviceId:z.string().uuid(),
         kind:z.enum(["workspace_inventory","claude_agent_turn",
-          "copilot_sdk_turn","codex_cli_turn"]),
+          "copilot_sdk_turn","codex_cli_turn","local_ai_turn"]),
         mode:z.enum(["read_only","workspace_write"]),
         prompt:z.string().max(4000).default("Inspect enrolled workspace files"),
         cwd:z.string().max(600).default(""),
