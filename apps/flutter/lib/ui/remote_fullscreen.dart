@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import '../core/controller.dart';
 import '../core/api_client.dart';
 import 'remote_voice_draft.dart';
+import 'remote_image_format.dart';
 
 /// Fullscreen viewer for an explicitly shared Windows desktop. Touch input is
 /// DISABLED until a locally trusted visible companion is explicitly activated
@@ -30,6 +31,7 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
   bool _sending = false;
   bool _connecting = false;
   bool _pastingImage = false;
+  int _foregroundEpoch = 0;
   String? _error;
   int _frameSequence = -1;
   int _pollCount = 0;
@@ -52,6 +54,7 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
+      _foregroundEpoch++;
       if (_control && _paired) unawaited(_stop());
     }
   }
@@ -59,6 +62,7 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _foregroundEpoch++;
     // Closing the remote screen must not leave a privileged input window
     // silently armed. The local trusted helper remains available for a
     // new explicit owner Control activation.
@@ -289,50 +293,88 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
 
   Future<void> _pasteImage() async {
     if (!_control || !_paired || !_fresh || _pastingImage) return;
+    final api = widget.controller.client;
+    if (api == null) return;
+    final workerId = _input?['workerId'];
+    // Revoke control before launching the external Android file picker.
+    // Restore only after foreground return and explicit image confirmation.
+    if (_input?['trustedMode'] != true || workerId is! String) {
+      setState(() => _error = 'Enable trusted one-tap control on the laptop before selecting phone images. Temporary code sessions cannot survive the file picker.');
+      return;
+    }
+    setState(() { _pastingImage = true; _error = null; _control = false; _actions.clear(); });
+    bool reactivated = false;
+    bool queued = false;
     try {
+      await api.stopRemoteInput();
+      if (!mounted || widget.controller.client != api) return;
       final chosen = await FilePicker.pickFile(type: FileType.custom,
         allowedExtensions: ['png','jpg','jpeg']);
-      if (chosen == null || !mounted) return;
+      if (chosen == null || !mounted || widget.controller.client != api) return;
+      final epoch = _foregroundEpoch;
+      bool foreground() => mounted && widget.controller.client == api &&
+        _foregroundEpoch == epoch &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+      if (!foreground()) throw const ApiException('Return to O-AGENT before pasting the selected image.');
       final length = chosen.lengthSync() ?? await chosen.length();
       if (length == null || length < 64 || length > 1500000) {
         throw const ApiException('Choose a PNG/JPEG image of 1.5 MB or less.');
       }
-      final ext = chosen.extension?.toLowerCase();
-      final mime = ext == 'png' ? 'image/png' : 'image/jpeg';
+      final bytes = Uint8List.fromList(await chosen.readAsBytes());
+      final mime = remoteImageMime(bytes);
+      if (mime == null) throw const ApiException('Choose a valid PNG/JPEG image of 1.5 MB or less.');
+      if (!foreground()) return;
       final allowed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('Paste image into laptop?'),
+          title: const Text('Restore control and paste image?'),
           content: Text('Selected: ${chosen.name}\n\n'
-            'First tap the image-upload or message field in the visible '
-            'ChatGPT, Copilot, VS Code or other laptop application. '
-            'O-AGENT will temporarily place this picture on the Windows '
-            'clipboard and paste it into that focused app, then clear '
-            'the clipboard. Check the result on the shared screen. '
-            'Do not send private or sensitive images this way.'),
+            'The picker safely paused remote control. Confirm to reactivate '
+            'the same trusted laptop and paste this image into the currently '
+            'focused field. Check the shared screen and use a non-sensitive image.'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false),
               child: const Text('Cancel')),
             FilledButton(onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Paste image')),
+              child: const Text('Restore control & paste')),
           ],
         ),
       );
-      if (allowed != true || !mounted) return;
-      setState(() => _pastingImage = true);
-      final bytes = await chosen.readAsBytes();
-      if (bytes.isEmpty || bytes.length > 1500000) {
-        throw const ApiException('The selected image exceeds the size limit.');
+      if (allowed != true || !foreground()) return;
+      final status = await api.remoteInputStatus();
+      final screen = await api.screenStatus();
+      if (!foreground()) return;
+      if (status['workerId'] != workerId || status['trustedReady'] != true ||
+          status['helperOnline'] != true || screen['fresh'] != true) {
+        throw const ApiException('The same trusted laptop and live screen are required. Restart screen sharing or the visible helper, then try again.');
       }
-      await widget.controller.client?.pasteImageOnLaptop(
-        Uint8List.fromList(bytes), mime);
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+      final activated = await api.activateTrustedRemoteInput();
+      reactivated = activated['paired'] == true;
+      if (!foreground()) return;
+      if (!reactivated || activated['workerId'] != workerId) {
+        throw const ApiException('The laptop did not confirm restored control.');
+      }
+      final receipt = await api.pasteImageOnLaptop(bytes, mime);
+      if (receipt['accepted'] != true) {
+        throw const ApiException('The laptop did not accept the selected image.');
+      }
+      if (!foreground()) return;
+      queued = true;
+      setState(() { _input = activated; _control = true; _sharing = screen; });
+      ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text(
-          'Image queued to the Windows clipboard. Verify the paste on screen.')));
+          'Image queued. Check the Windows input receipt and the focused app.')));
+      await _refresh(force: true);
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
-      if (mounted) setState(() => _pastingImage = false);
+      if (reactivated && !queued) {
+        try { await api.stopRemoteInput(); } catch (_) {}
+      }
+      if (mounted) {
+        setState(() => _pastingImage = false);
+        await _refresh(force: true);
+      }
     }
   }
 
@@ -412,11 +454,11 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
               _control ? 'Remote input ON' : 'Fullscreen view · pinch to zoom',
               style: const TextStyle(color: Colors.white, fontSize: 12))),
             if (_paired) TextButton(
-              onPressed: _control ? _stop : _activate,
+              onPressed: _pastingImage ? null : (_control ? _stop : _activate),
               child: Text(_control ? 'Stop input' : 'Control',
                 style: const TextStyle(color: Colors.white))),
             if (!_paired) TextButton(
-              onPressed: _connecting ? null : _activate,
+              onPressed: _connecting || _pastingImage ? null : _activate,
               child: Text(_connecting ? 'Connecting...' :
                 (_input?['trustedReady'] == true ? 'Control' : 'Set up control'),
                 style: const TextStyle(color: Colors.white))),
