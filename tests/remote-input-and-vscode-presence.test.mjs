@@ -193,12 +193,13 @@ test("image paste remains ephemeral, bounded and requires active owner control",
   const png=Buffer.concat([
     Buffer.from([137,80,78,71,13,10,26,10]),Buffer.alloc(100,0x33),
   ]);
+  png.writeUInt32BE(13,8);png.write("IHDR",12,"ascii");png.writeUInt32BE(10,16);png.writeUInt32BE(10,20);
   assert.throws(()=>broker.image(png,"image/png"),/Pair/);
   broker.prepare("my-laptop",{trusted:true});
   broker.activateTrusted();
   assert.throws(()=>broker.image(Buffer.alloc(100),"image/png"),/Invalid image/);
   assert.throws(()=>broker.image(png,"image/gif"),/JPEG\/PNG/);
-  assert.throws(()=>broker.image(Buffer.alloc(1500001),"image/png"),/1.5 MB/);
+  assert.throws(()=>broker.image(Buffer.alloc(25000001),"image/png"),/25 MB/);
   now+=25;
   const queued=broker.image(png,"image/png");
   assert.equal(queued.accepted,true);
@@ -211,4 +212,47 @@ test("image paste remains ephemeral, bounded and requires active owner control",
   broker.stop();
   assert.equal(broker.next("my-laptop").action,null);
   assert.equal(broker.status().queueDepth,0);
+});
+
+test("large image uses single-use binary delivery, never a huge JSON poll payload",()=>{
+  let now=900000;
+  const b=new RemoteInput({now:()=>now,captureFresh:()=>true});
+  b.prepare("my-laptop",{trusted:true});b.activateTrusted();
+  const png=Buffer.alloc(25000000);
+  Buffer.from([137,80,78,71,13,10,26,10]).copy(png);
+  png.writeUInt32BE(13,8);png.write("IHDR",12,"ascii");
+  png.writeUInt32BE(4000,16);png.writeUInt32BE(3000,20);
+  now+=25;
+  const receipt=b.image(png,"image/png");
+  const next=b.next("my-laptop").action;
+  assert.equal(next.binary,true);assert.equal(next.size,png.length);
+  assert.equal(next.base64,undefined);assert.equal(next.imageBytes,undefined);
+  assert.throws(()=>b.takeImage("wrong-laptop",receipt.actionId),/no longer available/);
+  assert.equal(b.takeImage("my-laptop",receipt.actionId).bytes,png);
+  assert.throws(()=>b.takeImage("my-laptop",receipt.actionId),/no longer available/);
+  b.next("my-laptop",{id:receipt.actionId,ok:true});
+  assert.equal(b.status().lastInputResult.ok,true);
+});
+test("upload cannot be replayed into reactivated control lease or accepted concurrently",async()=>{
+  let now=900000;
+  const b=new RemoteInput({now:()=>now,captureFresh:()=>true});
+  b.prepare("my-laptop",{trusted:true});b.activateTrusted();
+  let complete;
+  const uploading=b.receiveImage(()=>new Promise(r=>{complete=r;}),"image/png");
+  await assert.rejects(b.receiveImage(async()=>Buffer.alloc(100),"image/png"),/already queued/);
+  b.stop();b.activateTrusted();
+  complete(Buffer.alloc(100));
+  await assert.rejects(uploading,/Control changed/);
+  assert.equal(b.status().queueDepth,0);
+});
+test("oversized decoded dimensions are rejected even when the encoded body is tiny",()=>{
+  let now=900000;
+  const b=new RemoteInput({now:()=>now,captureFresh:()=>true});
+  b.prepare("my-laptop",{trusted:true});b.activateTrusted();
+  const png=Buffer.alloc(80);
+  Buffer.from([137,80,78,71,13,10,26,10]).copy(png);
+  png.writeUInt32BE(13,8);png.write("IHDR",12,"ascii");
+  png.writeUInt32BE(8000,16);png.writeUInt32BE(8000,20);
+  now+=25;
+  assert.throws(()=>b.image(png,"image/png"),/dimensions/);
 });

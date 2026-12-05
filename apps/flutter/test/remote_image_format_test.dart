@@ -12,6 +12,6 @@ void main() {
     jpg[63] = 0;
     expect(remoteImageMime(jpg), isNull);
     expect(remoteImageMime(Uint8List(63)), isNull);
-    expect(remoteImageMime(Uint8List(1500001)), isNull);
+    expect(remoteImageMime(Uint8List(25000001)), isNull);
   });
 }

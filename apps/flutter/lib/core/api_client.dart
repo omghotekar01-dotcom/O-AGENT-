@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'models.dart';
+import '../ui/remote_image_format.dart' show remoteImageMaxBytes;
 
 class ApiException implements Exception {
   const ApiException(this.message, [this.statusCode]);
@@ -241,21 +242,33 @@ class AgentApi {
     _request('/api/input/action', method: 'POST', body: action);
 
   /// Sends a user-selected image to the visible Windows helper to paste into
-  /// the currently focused app. Ephemeral, max 1.5 MB, not stored as a task.
+  /// the currently focused app. Ephemeral, max 25 MB, not stored as a task.
   Future<Map<String, dynamic>> pasteImageOnLaptop(
-      Uint8List bytes, String mimeType) async {
-    if (bytes.isEmpty || bytes.length > 1500000 ||
+      Uint8List bytes, String mimeType, {void Function(int, int)? onProgress}) async {
+    if (bytes.isEmpty || bytes.length > remoteImageMaxBytes ||
         !const ['image/png', 'image/jpeg'].contains(mimeType)) {
-      throw const ApiException('Choose a PNG/JPEG image under 1.5 MB');
+      throw const ApiException('Choose a PNG/JPEG image of 25 MB or less');
     }
+    HttpClientRequest? pending;
     try {
       final request = await _http.postUrl(endpoint.resolve('/api/input/image'))
         .timeout(const Duration(seconds: 15));
       request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_token');
+      pending = request;
       request.headers.set(HttpHeaders.contentTypeHeader, mimeType);
-      request.add(bytes);
+      request.contentLength = bytes.length;
+      final clock = Stopwatch()..start();
+      for (var offset = 0; offset < bytes.length;) {
+        final end = min(offset + 262144, bytes.length);
+        request.add(Uint8List.sublistView(bytes, offset, end));
+        final remaining = const Duration(seconds: 120) - clock.elapsed;
+        if (remaining <= Duration.zero) throw const ApiException('Image upload timed out. Check whether it pasted before retrying.');
+        await request.flush().timeout(remaining);
+        offset = end;
+        onProgress?.call(offset, bytes.length);
+      }
       final response = await request.close()
-        .timeout(const Duration(seconds: 30));
+        .timeout(const Duration(seconds: 120));
       final text = await utf8.decoder.bind(response).join()
         .timeout(const Duration(seconds: 30));
       final payload = Map<String, dynamic>.from(jsonDecode(text) as Map);
@@ -270,7 +283,7 @@ class AgentApi {
       throw const ApiException('Secure connection verification failed.');
     } on FormatException {
       throw const ApiException('Unexpected image-paste response.');
-    }
+    } finally { pending?.abort(); }
   }
   Future<Map<String, dynamic>> stopRemoteInput() =>
     _request('/api/input/stop', method: 'POST');

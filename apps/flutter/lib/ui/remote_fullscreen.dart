@@ -31,6 +31,7 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
   bool _sending = false;
   bool _connecting = false;
   bool _pastingImage = false;
+  String? _imageProgress;
   int _foregroundEpoch = 0;
   String? _error;
   int _frameSequence = -1;
@@ -203,6 +204,7 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
   }
 
   Future<void> _stop() async {
+    if (mounted) setState(() { _control = false; _actions.clear(); });
     try {
       await widget.controller.client?.stopRemoteInput();
       if (mounted) setState(() {
@@ -309,7 +311,7 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
       await api.stopRemoteInput();
       if (!mounted || widget.controller.client != api) return;
       final chosen = await FilePicker.pickFile(type: FileType.custom,
-        allowedExtensions: ['png','jpg','jpeg']);
+        allowedExtensions: ['png','jpg','jpeg','webp','heic','heif']);
       if (chosen == null || !mounted || widget.controller.client != api) return;
       final epoch = _foregroundEpoch;
       bool foreground() => mounted && widget.controller.client == api &&
@@ -317,14 +319,13 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
       if (!foreground()) throw const ApiException('Return to O-AGENT before pasting the selected image.');
       final length = chosen.lengthSync() ?? await chosen.length();
-      if (length == null || length < 64 || length > 1500000) {
-        throw const ApiException('Choose a PNG/JPEG image of 1.5 MB or less.');
+      if (length == null || length < 64 || length > remoteImageMaxBytes) {
+        throw const ApiException('Choose an image of 25 MB or less.');
       }
-      final bytes = Uint8List.fromList(await chosen.readAsBytes());
-      final mime = remoteImageMime(bytes);
-      if (mime == null) throw const ApiException('Choose a valid PNG/JPEG image of 1.5 MB or less.');
+      final sourceBytes = Uint8List.fromList(await chosen.readAsBytes());
+      if (sourceBytes.length > remoteImageMaxBytes) throw const ApiException('Choose an image of 25 MB or less.');
       if (!foreground()) return;
-      final allowed = await showDialog<bool>(
+      final allowed = await showDialog<String>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('Restore control and paste image?'),
@@ -333,14 +334,19 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
             'the same trusted laptop and paste this image into the currently '
             'focused field. Check the shared screen and use a non-sensitive image.'),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false),
+            TextButton(onPressed: () => Navigator.pop(ctx),
               child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true),
+            TextButton(onPressed: () => Navigator.pop(ctx, 'optimize'),
+              child: const Text('Optimize & paste')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, 'original'),
               child: const Text('Restore control & paste')),
           ],
         ),
       );
-      if (allowed != true || !foreground()) return;
+      if (allowed == null || !foreground()) return;
+      setState(() => _imageProgress = 'Preparing image…');
+      final prepared = await prepareRemoteImage(sourceBytes, optimize: allowed == 'optimize');
+      if (!foreground()) return;
       final status = await api.remoteInputStatus();
       final screen = await api.screenStatus();
       if (!foreground()) return;
@@ -354,7 +360,12 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
       if (!reactivated || activated['workerId'] != workerId) {
         throw const ApiException('The laptop did not confirm restored control.');
       }
-      final receipt = await api.pasteImageOnLaptop(bytes, mime);
+      setState(() { _input = activated; _control = true; _sharing = screen; });
+      final receipt = await api.pasteImageOnLaptop(prepared.bytes, prepared.mime,
+        onProgress: (sent, total) {
+          if (foreground()) setState(() => _imageProgress =
+            'Uploading image: ${sent * 100 ~/ total}%');
+        });
       if (receipt['accepted'] != true) {
         throw const ApiException('The laptop did not accept the selected image.');
       }
@@ -366,13 +377,18 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
           'Image queued. Check the Windows input receipt and the focused app.')));
       await _refresh(force: true);
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) {
+        final message = e is FormatException || e is ApiException
+          ? e.toString() : 'Image could not be decoded or transferred. Try a JPEG/PNG, or check the private connection.';
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+      }
     } finally {
       if (reactivated && !queued) {
         try { await api.stopRemoteInput(); } catch (_) {}
+        if (mounted) setState(() { _control = false; _actions.clear(); });
       }
       if (mounted) {
-        setState(() => _pastingImage = false);
+        setState(() { _pastingImage = false; _imageProgress = null; });
         await _refresh(force: true);
       }
     }
@@ -470,6 +486,8 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
             borderRadius: BorderRadius.circular(16)),
           child: Padding(padding: const EdgeInsets.all(8),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
+              if (_imageProgress != null) Padding(padding: const EdgeInsets.all(6),
+                child: Text(_imageProgress!, style: const TextStyle(color: Colors.white))),
               if (_error != null) Padding(padding: const EdgeInsets.all(7),
                 child: Text(_error!, style: const TextStyle(
                   color: Color(0xFFFFA89A), fontSize: 11))),

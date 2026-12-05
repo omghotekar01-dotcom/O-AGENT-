@@ -913,8 +913,8 @@ $("desktopPasteImage").addEventListener("click",async()=>{
   const file=$("desktopImageFile").files?.[0];
   if(!file)return notice("Choose a PNG or JPEG screenshot first.");
   if(!["image/png","image/jpeg"].includes(file.type)||
-      file.size<64||file.size>1500000)
-    return notice("The selected image must be PNG/JPEG, 1.5 MB or less.");
+      file.size<64||file.size>25000000)
+    return notice("The selected image must be PNG/JPEG, 25 MB or less.");
   const agreed=await confirmAction("Paste image into focused laptop app?",
     "Selected: "+file.name+"\n\nPlace the Windows cursor in the intended "
     +"ChatGPT, VS Code or other image-capable composer before continuing. "
