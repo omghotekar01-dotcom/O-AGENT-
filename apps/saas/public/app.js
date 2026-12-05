@@ -8,6 +8,7 @@ const create = (tag,text,className) => {
 };
 const NONE = Object.freeze([]);
 let config=null, accessToken=null, expiresAt=0,refreshing=false;
+let scopeGeneration=0;
 let state={devices:[],runs:[],approvals:[],audit:[],role:"viewer",workspaces:[],members:[],tenantId:null,billing:null};
 const WORKSPACE_ID=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 let workspaceId=sessionStorage.getItem("oagent_active_workspace");
@@ -137,6 +138,7 @@ async function exchangeCallback(){
       Number(token.expires_in)<30)
     throw Error("OIDC token exchange failed. Check client, redirect URI and provider CORS setup.");
   // Access tokens are only ever kept in memory. Never localStorage, URLs, or logs.
+  invalidateScope();
   accessToken=token.access_token;
   expiresAt=Date.now()+Number(token.expires_in)*1000;
 }
@@ -146,19 +148,33 @@ function loggedIn(){
 function showAuth(connected){
   $("auth").hidden=connected;$("app").hidden=!connected;
 }
+function captureScope(){
+  return {generation:scopeGeneration,token:accessToken,workspace:workspaceId};
+}
+function scopeCurrent(scope){
+  return scope.generation===scopeGeneration&&scope.token===accessToken&&scope.workspace===workspaceId;
+}
+function invalidateScope(){
+  scopeGeneration++;
+  refreshing=false;
+  $("refresh").disabled=false;
+  review?.close();
+}
 async function api(path,{method="GET",body,headers}={}){
   if(!loggedIn())throw Error("Session expired. Sign in securely again.");
+  const scope=captureScope();
   const result=await fetch(path,{
-    method,headers:{authorization:"Bearer "+accessToken,
+    method,headers:{authorization:"Bearer "+scope.token,
       accept:"application/json",
-      ...(workspaceId?{"x-oagent-workspace":workspaceId}:{}),
+      ...(scope.workspace?{"x-oagent-workspace":scope.workspace}:{}),
       ...(body!==undefined?{"content-type":"application/json"}:{}),...headers},
     ...(body!==undefined?{body:JSON.stringify(body)}:{}),
     cache:"no-store",redirect:"error",
   });
   const json=await result.json().catch(()=>({}));
+  if(!scopeCurrent(scope))throw Error("Workspace or login changed. Retry in the current workspace.");
   if(result.status===401){
-    accessToken=null;expiresAt=0;showAuth(false);
+    disconnect();
     throw Error("Your session expired. Sign in again.");
   }
   if(!result.ok)throw Error(String(json.error||"HTTP "+result.status));
@@ -314,6 +330,7 @@ async function approveDialog(item){
 }
 function reviewExact({title,description,detail,buttons="close",confirmLabel="Confirm action"}){
   if(review)return Promise.resolve(null);
+  const scope=captureScope();
   $("reviewTitle").textContent=title;
   $("reviewDescription").textContent=description;
   $("reviewDetails").textContent=detail;
@@ -332,7 +349,7 @@ function reviewExact({title,description,detail,buttons="close",confirmLabel="Con
       $("reviewDeny").removeEventListener("click",no);
       $("reviewCancel").removeEventListener("click",cancel);
       if($("reviewDialog").open)$("reviewDialog").close();
-      review=null;resolve(result);
+      review=null;resolve(scopeCurrent(scope)?result:null);
     }
     const yes=()=>done(true),no=()=>done(false),
       cancel=()=>done(null),onClose=()=>done(null);
@@ -436,11 +453,30 @@ function render(){
 function switchWorkspace(next){
   if(!WORKSPACE_ID.test(next)||!state.workspaces.some(w=>w.tenant_id===next))
     throw Error("Choose an authorized workspace");
-  workspaceId=next;
-  sessionStorage.setItem("oagent_active_workspace",workspaceId);
-  state={...state,devices:[],runs:[],approvals:[],audit:[]};
-  pillConnection(false);
+  selectWorkspace(next);
   void refresh();
+}
+function selectWorkspace(next){
+  invalidateScope();
+  workspaceId=next;
+  if(next)sessionStorage.setItem("oagent_active_workspace",next);
+  else sessionStorage.removeItem("oagent_active_workspace");
+  clearWorkspaceView();
+}
+function clearWorkspaceView({keepWorkspaces=true}={}){
+  state={devices:[],runs:[],approvals:[],audit:[],role:"viewer",
+    workspaces:keepWorkspaces?state.workspaces:[],members:[],tenantId:null,billing:null};
+  for(const id of ["cwd","prompt","sessionId","generatedInvite","workspaceName"])
+    $(id).value="";
+  $("inviteResult").hidden=true;
+  $("pairPanel").hidden=true;
+  $("pairApprove").dataset.fingerprint="";
+  render();renderTeam();pillConnection(false);
+  for(const id of ["statDevices","statRunning","statApprovals","statCompleted","sidePending"])
+    $(id).textContent="—";
+  for(const id of ["overviewApprovals","overviewDevices","overviewRuns","approvalList","runList","deviceList","auditList"])
+    empty($(id),"Verifying selected workspace…");
+  if(navigator.clearAppBadge)void navigator.clearAppBadge().catch(()=>{});
 }
 function renderTeam(){
   const selector=$("workspaceSwitch");
@@ -529,10 +565,12 @@ async function inspectPairing(){
 }
 async function refresh(){
   if(!loggedIn()||refreshing||document.hidden)return;
+  const scope=captureScope();
   refreshing=true;$("refresh").disabled=true;
   try{
     const me=await api("/v1/me");
-    if(!me.tenantId||!["owner","operator","viewer"].includes(me.role))
+    if(!scopeCurrent(scope))return;
+    if(!me.tenantId|| (scope.workspace&&me.tenantId!==scope.workspace) || !["owner","operator","viewer"].includes(me.role))
       throw Error("Account workspace role was not verified.");
     const [deviceData,runData,approvalData,auditData,workspaceData,memberData,billingData]=await Promise.all([
       api("/v1/devices"),api("/v1/runs"),api("/v1/approvals"),
@@ -541,6 +579,7 @@ async function refresh(){
       me.role==="owner"?api("/v1/team/members"):Promise.resolve({members:[]}),
       me.role==="owner"?api("/v1/billing/usage"):Promise.resolve(null),
     ]);
+    if(!scopeCurrent(scope))return;
     state={
       tenantId:me.tenantId,role:me.role,
       devices:Array.isArray(deviceData.devices)?deviceData.devices:NONE,
@@ -556,22 +595,26 @@ async function refresh(){
       void navigator.setAppBadge(state.approvals.length).catch(()=>{});
     }
   }catch(error){
+    if(!scopeCurrent(scope))return;
     pillConnection(false);
     // An unavailable provider must never be displayed as zero approved tasks.
     for(const id of ["statDevices","statRunning","statApprovals","statCompleted"])
       $(id).textContent="—";
     $("sidePending").textContent="!";
     if(workspaceId && /Workspace membership or permission required/.test(error.message)){
-      workspaceId=null;sessionStorage.removeItem("oagent_active_workspace");
-      notice("Shared workspace access changed. Switched to private workspace. Refresh to reload.",true);
+      selectWorkspace(null);
+      notice("Shared workspace access changed. Switched to private workspace.",true);
+      void refresh();
     }else notice("Unable to verify current workspace: "+error.message,true);
-  }finally{refreshing=false;$("refresh").disabled=false;}
+  }finally{
+    if(scopeCurrent(scope)){refreshing=false;$("refresh").disabled=false;}
+  }
 }
 function disconnect(){
+  invalidateScope();
   accessToken=null;expiresAt=0;
-  state={devices:[],runs:[],approvals:[],audit:[],role:"viewer",workspaces:[],members:[],tenantId:null,billing:null};
   workspaceId=null;sessionStorage.removeItem("oagent_active_workspace");
-  showAuth(false);pillConnection(false);
+  showAuth(false);clearWorkspaceView({keepWorkspaces:false});
 }
 function b64ToBytes(value){
   const raw=value.replace(/-/g,"+").replace(/_/g,"/");
@@ -714,8 +757,8 @@ $("joinTeamForm").addEventListener("submit",event=>{
     const result=await api("/v1/team/join",{method:"POST",body:{inviteToken}});
     $("joinToken").value="";
     notice("Team joined. Verify your role before requesting work.");
-    workspaceId=result.workspaceId;
-    sessionStorage.setItem("oagent_active_workspace",workspaceId);
+    if(!WORKSPACE_ID.test(result.workspaceId))throw Error("Invalid joined workspace.");
+    selectWorkspace(result.workspaceId);
     await refresh();navigate("team");
   })().catch(error=>notice(error.message,true)).finally(()=>{button.disabled=false;});
 });
