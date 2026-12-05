@@ -47,6 +47,7 @@
       <nav class="navigation" aria-label="Primary navigation">
         <button type="button" class="nav active" data-view="overview" aria-current="page"><span>◫</span> Overview</button>
         <button type="button" class="nav" data-view="approvals"><span>◇</span> Action inbox <b id="sidePending" class="nav-count">0</b></button>
+        <button type="button" class="nav" data-view="conversations"><span>◉</span> AI conversations</button>
         <button type="button" class="nav" data-view="runs"><span>▤</span> Agent runs</button>
         <button type="button" class="nav" data-view="devices"><span>▣</span> Connected devices</button>
         <button type="button" class="nav" data-view="audit"><span>◷</span> Security activity</button>
@@ -92,6 +93,21 @@
           <div class="page-header"><div><p class="eyebrow">YOUR DECISIONS</p><h1>Action inbox</h1><p>Every permission is bound to its actual device, task and approved arguments.</p></div><button type="button" class="button secondary" id="refreshApprovals">Refresh requests</button></div>
           <div class="info-line"><span>ⓘ</span> Requests expire. O-AGENT never silently approves agent tools or changes requested destinations.</div>
           <div id="approvalList" class="card-list"></div>
+        </section>
+        <section class="page" data-panel="conversations" hidden>
+          <div class="page-header"><div><p class="eyebrow">AI SESSION DIRECTORY</p><h1>AI conversations</h1><p>Continue verified agent sessions or open your own existing provider conversation.</p></div><button type="button" class="button secondary" id="refreshConversations">Refresh connections</button></div>
+          <section class="panel"><h2>Enrolled provider connections</h2><p class="helper">Online means a worker reported the capability; provider authentication is not confirmed until actual execution.</p><div class="stack" id="providerConnections"></div></section>
+          <section class="panel"><h2>Verified resumable agent sessions</h2><div class="stack" id="verifiedSessions"></div></section>
+          <section class="panel" id="conversationOwner" hidden><h2>Private conversation links</h2><p class="helper">Save the address of an existing conversation in your signed-in provider. These are bookmarks, not account connections or imported history. Never use a public share link.</p>
+            <form class="form-grid" id="conversationForm">
+              <label for="chatProvider">Provider</label><select id="chatProvider">
+              <option value="chatgpt">ChatGPT</option><option value="claude">Claude</option><option value="gemini">Gemini</option><option value="grok">Grok</option><option value="perplexity">Perplexity</option><option value="deepseek">DeepSeek</option><option value="copilot">Microsoft Copilot</option><option value="cursor">Cursor</option></select>
+              <label for="chatTitle">Conversation title</label><input id="chatTitle" maxlength="120" required>
+              <label for="chatProject">Project (optional)</label><input id="chatProject" maxlength="120">
+              <label for="chatUrl">Original private conversation URL</label><input id="chatUrl" type="url" maxlength="400" autocomplete="off" required>
+              <button type="submit" class="button primary">Save private link</button>
+            </form><div class="stack" id="conversationLinks"></div>
+          </section>
         </section>
         <section class="page" data-panel="runs" hidden>
           <div class="page-header"><div><p class="eyebrow">AGENT OPERATIONS</p><h1>Agent runs</h1><p>Launch supervised tasks only on online, compatible enrolled workers.</p></div></div>

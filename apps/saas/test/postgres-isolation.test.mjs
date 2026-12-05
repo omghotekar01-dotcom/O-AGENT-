@@ -11,6 +11,7 @@ import {generateDeviceKeys,sha256,deviceHeaders,verifyDeviceHeaders} from "../sr
 import {registerPush,unregisterPush,pushStatus,notifyTenant} from "../src/push.mjs";
 import {exportOwnerData} from "../src/export.mjs";
 import {listProviderSessions,providerSessionHistory} from "../src/provider-sessions.mjs";
+import {saveConversationLink,listConversationLinks,removeConversationLink} from "../src/conversation-links.mjs";
 
 test("PostgreSQL enforces tenant isolation, signed device enrollment and one-time approvals",
   {timeout:45000,skip:!process.env.OAGENT_TEST_DATABASE_URL},async()=>{
@@ -21,7 +22,7 @@ test("PostgreSQL enforces tenant isolation, signed device enrollment and one-tim
       const versions=await admin.query(
         "SELECT name,length(checksum) AS length FROM schema_migrations ORDER BY name");
       assert.deepEqual(versions.rows.map(x=>x.name),
-        ["001_init.sql","002_legacy_upgrade.sql","003_team_workspaces.sql","004_codex_sessions.sql","005_codex_health.sql"]);
+        ["001_init.sql","002_legacy_upgrade.sql","003_team_workspaces.sql","004_codex_sessions.sql","005_codex_health.sql","006_conversation_links.sql"]);
       assert.ok(versions.rows.every(x=>x.length===64));
       await admin.query("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='oagent_test_runtime') THEN CREATE ROLE oagent_test_runtime LOGIN PASSWORD 'temporary-testing-password' NOSUPERUSER NOBYPASSRLS; END IF; END $$");
       await admin.query("GRANT USAGE ON SCHEMA public TO oagent_test_runtime");
@@ -181,7 +182,17 @@ test("PostgreSQL enforces tenant isolation, signed device enrollment and one-tim
         assert.equal(sdkContinued.status,"waiting_for_approval");
         await withIdentity(pool,owner,(c,t)=>
           cancelRun(c,t,owner.subject,sdkContinued.runId));
+        const bookmark={provider:"chatgpt",title:"Project discussion",project:"Test",url:"https://chatgpt.com/c/11111111-1111-4111-8111-111111111111"};
+        const saved=await withIdentity(pool,owner,(c,t)=>saveConversationLink(c,t,owner.subject,bookmark));
+        const duplicate=await withIdentity(pool,owner,(c,t)=>saveConversationLink(c,t,owner.subject,bookmark));
+        assert.equal(duplicate.reused,true);assert.equal(duplicate.link.id,saved.link.id);
+        assert.equal((await withIdentity(pool,owner,listConversationLinks)).length,1);
+        assert.deepEqual(await withIdentity(pool,stranger,listConversationLinks),[]);
+        await assert.rejects(()=>withIdentity(pool,stranger,(c,t)=>removeConversationLink(c,t,stranger.subject,saved.link.id)),/not found/);
         const exported=await withIdentity(pool,owner,c=>exportOwnerData(c,owner));
+        assert.equal(exported.conversationLinks[0].url,bookmark.url);
+        await withIdentity(pool,owner,(c,t)=>removeConversationLink(c,t,owner.subject,saved.link.id));
+        assert.deepEqual(await withIdentity(pool,owner,listConversationLinks),[]);
         assert.equal(exported.format,"oagent-tenant-export-v1");
         assert.ok(exported.runs.some(x=>x.id===run.runId));
         assert.ok(exported.audit.some(x=>x.action==="run.completed"));

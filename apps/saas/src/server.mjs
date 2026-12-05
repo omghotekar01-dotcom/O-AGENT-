@@ -14,6 +14,8 @@ import {registerPush,unregisterPush,pushStatus,notifyTenant} from "./push.mjs";
 import {exportOwnerData} from "./export.mjs";
 import {tenantUsage} from "./billing.mjs";
 import {listProviderSessions,providerSessionHistory} from "./provider-sessions.mjs";
+import {sessionDirectory} from "./session-directory.mjs";
+import {listConversationLinks,saveConversationLink,removeConversationLink} from "./conversation-links.mjs";
 import {storeCodexSessions,listCodexSessions} from "./codex-sessions.mjs";
 import {listWorkspaces,listTeamMembers,createTeamInvite,redeemTeamInvite,removeTeamMember,renameWorkspace} from "./team.mjs";
 import {
@@ -328,6 +330,18 @@ export function makeSaasServer({config,pool,authenticate,now=()=>Date.now()}){
         /^\/v1\/devices\/([0-9a-f-]{36})\/revoke$/i);
       if(method==="POST"&&revoke)return reply(res,200,
         await asTenant((c,t)=>revokeDevice(c,t,identity.subject,revoke[1])));
+      if(method==="GET"&&path==="/v1/session-directory")
+        return reply(res,200,await asTenant(sessionDirectory,"viewer"));
+      // Private conversation links are owner-only and are never exported via MCP.
+      if(method==="GET"&&path==="/v1/conversation-links")
+        return reply(res,200,{links:await asTenant(listConversationLinks,"owner")});
+      if(method==="POST"&&path==="/v1/conversation-links"){
+        assertJson(req);const data=objectJson(await bytes(req,2400));
+        return reply(res,201,await asTenant((c,t)=>saveConversationLink(c,t,identity.subject,data),"owner"));
+      }
+      const savedLink=capturePath(path,/^\/v1\/conversation-links\/([0-9a-f-]{36})$/i);
+      if(method==="DELETE"&&savedLink)
+        return reply(res,200,await asTenant((c,t)=>removeConversationLink(c,t,identity.subject,savedLink[1]),"owner"));
       if(method==="GET"&&path==="/v1/provider-sessions")
         return reply(res,200,{sessions:await asTenant(listProviderSessions)});
       const sdkHistory=capturePath(path,

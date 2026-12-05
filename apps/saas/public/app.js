@@ -67,7 +67,7 @@ function action(node,text,fn,style="secondary"){
   return b;
 }
 function navigate(view){
-  if(!["overview","approvals","runs","devices","audit","team"].includes(view))return;
+  if(!["overview","approvals","runs","devices","audit","team","conversations"].includes(view))return;
   activeView=view;
   for(const panel of document.querySelectorAll("[data-panel]"))
     panel.hidden=panel.dataset.panel!==view;
@@ -80,10 +80,11 @@ function navigate(view){
   $("viewName").textContent=({
     overview:"Overview",approvals:"Action inbox",
     runs:"Agent runs",devices:"Connected devices",
-    audit:"Security activity",team:"Team & workspaces",
+    audit:"Security activity",team:"Team & workspaces",conversations:"AI conversations",
   })[view];
   $("sidebar").classList.remove("open");
   window.scrollTo({top:0,behavior:"instant"});
+  if(view==="conversations")void loadConversations();
 }
 const base64url=bytes=>btoa(String.fromCharCode(...bytes))
   .replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
@@ -160,6 +161,9 @@ function invalidateScope(){
   refreshing=false;
   $("refresh").disabled=false;
   review?.close();
+  for(const id of ["providerConnections","verifiedSessions","conversationLinks"])$(id).textContent="";
+  for(const id of ["chatTitle","chatProject","chatUrl"])$(id).value="";
+  $("conversationOwner").hidden=true;
 }
 async function api(path,{method="GET",body,headers}={}){
   if(!loggedIn())throw Error("Session expired. Sign in securely again.");
@@ -404,6 +408,58 @@ function updateProviderOptions(){
     $("providerSelect").value=old;
   $("submitRun").disabled=!fresh(device)||!$("providerSelect").options.length;
 }
+async function loadConversations(){
+  const scope=captureScope();
+  const targets=[$("providerConnections"),$("verifiedSessions"),$("conversationLinks")];
+  for(const node of targets)empty(node,"Checking authorized connections…");
+  $("conversationOwner").hidden=state.role!=="owner";
+  if(!loggedIn()||!state.tenantId)return;
+  try{
+    const [directory,links]=await Promise.all([api("/v1/session-directory"),
+      state.role==="owner"?api("/v1/conversation-links"):Promise.resolve({links:[]})]);
+    if(!scopeCurrent(scope))return;
+    targets.forEach(node=>node.replaceChildren());
+    for(const provider of directory.providers||[]){
+      const online=provider.devices.filter(d=>d.online);
+      const node=entry(provider.label,online.length?online.map(d=>d.name).join(", ")+" · provider login not verified":"No online compatible worker",
+        online.length?"online":"offline");
+      targets[0].append(node);
+    }
+    if(!directory.sessions?.length)empty(targets[1],"No verified resumable sessions reported.");
+    for(const session of directory.sessions||[]){
+      const node=entry(TOOL_NAMES[session.kind]||session.kind,session.cwd+" · "+dateText(session.updatedAt),session.ready?"ready":"offline");
+      if(session.ready&&state.role!=="viewer")action(node,"Continue with approval",async()=>{
+        if(!scopeCurrent(scope))return;
+        const d=state.devices.find(d=>d.id===session.deviceId);
+        if(!fresh(d)||!d.capabilities?.includes(session.kind))throw Error("Refresh the selected worker first.");
+        $("deviceSelect").value=session.deviceId;updateProviderOptions();
+        $("providerSelect").value=session.kind;$("cwd").value=session.cwd;
+        $("sessionId").value=session.sessionId;$("prompt").value="";
+        $("modeSelect").value="read_only";navigate("runs");$("prompt").focus();
+      });
+      targets[1].append(node);
+    }
+    if(!links.links?.length)empty(targets[2],"No private conversation links saved.");
+    for(const link of links.links||[]){
+      const node=entry(link.title,link.provider+" · "+(link.project||"No project")+" · Manual link only");
+      const url=new URL(link.url);
+      if(url.protocol==="https:"&&!url.username&&!url.password){
+        const open=create("a","Open original conversation","button secondary");
+        open.href=url.href;open.target="_blank";open.rel="noopener noreferrer";node.append(open);
+      }
+      action(node,"Remove link",async()=>{
+        if(!scopeCurrent(scope))return;
+        const confirmed=await reviewExact({title:"Remove private conversation link?",description:"The original provider conversation is not deleted.",detail:link.title,buttons:"confirm",confirmLabel:"Remove link"});
+        if(!confirmed||!scopeCurrent(scope))return;
+        await api("/v1/conversation-links/"+link.id,{method:"DELETE"});
+        await loadConversations();
+      });
+      targets[2].append(node);
+    }
+  }catch(error){
+    if(scopeCurrent(scope))for(const node of targets)empty(node,error.message);
+  }
+}
 function renderAudit(node,record){
   const label=String(record.action||"security event").replaceAll("."," · ");
   const el=entry(label,"Actor: "+(record.actor||"unknown")+
@@ -594,6 +650,7 @@ async function refresh(){
       billing:billingData,
     };
     render();renderTeam();pillConnection(true);showAuth(true);
+    if(typeof activeView!=="undefined"&&activeView==="conversations")void loadConversations();
     if(navigator.setAppBadge){
       void navigator.setAppBadge(state.approvals.length).catch(()=>{});
     }
@@ -794,6 +851,16 @@ $("copyTeamInvite").addEventListener("click",()=>{
     .catch(()=>notice("Copy unavailable. Select the invitation manually.",true));
 });
 
+$("refreshConversations").addEventListener("click",()=>void loadConversations());
+$("conversationForm").addEventListener("submit",async event=>{
+  event.preventDefault();const scope=captureScope();
+  if(state.role!=="owner")return;
+  try{
+    await api("/v1/conversation-links",{method:"POST",body:{provider:$("chatProvider").value,title:$("chatTitle").value,project:$("chatProject").value,url:$("chatUrl").value}});
+    if(!scopeCurrent(scope))return;
+    $("conversationForm").reset();await loadConversations();
+  }catch(error){if(scopeCurrent(scope))notice(error.message,true);}
+});
 $("signIn").addEventListener("click",()=>void authorize().catch(e=>notice(e.message,true)));
 $("enableAlerts").addEventListener("click",()=>{
   const btn=$("enableAlerts");btn.disabled=true;
