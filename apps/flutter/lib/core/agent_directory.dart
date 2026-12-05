@@ -95,6 +95,11 @@ List<AgentDirectoryEntry> buildAgentDirectory({
 
   return [
     workerAgent(
+      id: 'local_ai', name: 'O-AGENT Local AI',
+      summary: 'Private offline model for approved text-only requests. No automatic project edits.',
+      capability: 'local_ai_turn', total: 0, ready: 0,
+    ),
+    workerAgent(
       id: 'codex', name: 'OpenAI Codex CLI / IDE',
       summary: 'Verified local Codex threads within your enrolled project.',
       capability: 'codex_cli_turn',
@@ -170,7 +175,7 @@ String? preferredAgentOperation(Iterable<String> available,
   final kinds=available.toSet();
   if(selected != null && kinds.contains(selected))return selected;
   for(final kind in const [
-    'codex_cli_turn','claude_agent_turn','copilot_sdk_turn'
+    'codex_cli_turn','claude_agent_turn','copilot_sdk_turn','local_ai_turn'
   ]) {
     if(kinds.contains(kind))return kind;
   }

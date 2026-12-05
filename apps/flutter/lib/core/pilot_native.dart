@@ -214,6 +214,7 @@ String pilotCapabilityLabel(String kind) => switch (kind) {
   'codex_cli_turn' => 'Codex CLI session',
   'claude_agent_turn' => 'Claude Agent SDK',
   'copilot_sdk_turn' => 'GitHub Copilot SDK',
+  'local_ai_turn' => 'O-AGENT Local AI',
   _ => kind,
 };
 
@@ -382,10 +383,12 @@ class NativePilotController extends ChangeNotifier with WidgetsBindingObserver {
     // Reusing a rotating refresh token simultaneously can invalidate login.
     final pending = _refreshInProgress;
     if (pending != null) return (await pending).accessToken;
+    final epoch = _scopeEpoch;
     final renewal = _auth.renew(origin!, _config!, current.refreshToken!);
     _refreshInProgress = renewal;
     try {
       final renewed = await renewal;
+      if (epoch != _scopeEpoch) throw const PilotFailure('Account changed during sign-in renewal.');
       _tokens = renewed;
       // Never persist a refreshed key unless the owner chose Remember.
       if (_rememberDevice && renewed.refreshToken != null) {
@@ -396,6 +399,8 @@ class NativePilotController extends ChangeNotifier with WidgetsBindingObserver {
       if (identical(_refreshInProgress,renewal)) _refreshInProgress = null;
     }
   }
+  String get sessionScope => [origin?.origin,me['tenantId'],me['subject'],selectedWorkspace,_scopeEpoch].join('|');
+  int _scopeEpoch = 0;
   Future<Map<String, dynamic>> _api(String path, {
     String method = 'GET', Map<String, dynamic>? body,
     Map<String, String> headers = const {},
@@ -403,11 +408,327 @@ class NativePilotController extends ChangeNotifier with WidgetsBindingObserver {
     if (origin == null) {
       throw const PilotFailure('Your private backend address is not configured.');
     }
+    final target = origin!;
+    final workspace = selectedWorkspace;
+    final epoch = _scopeEpoch;
     final token = await _bearer();
-    return _request(origin!.resolve(path), method, body, token, {
-      if (selectedWorkspace != null) 'x-oagent-workspace': selectedWorkspace!,
+    if (epoch != _scopeEpoch || origin != target || workspace != selectedWorkspace) {
+      throw const PilotFailure('Account or workspace changed. Reopen the operation.');
+    }
+    final result = await _request(target.resolve(path), method, body, token, {
+      if (workspace != null) 'x-oagent-workspace': workspace,
       ...headers,
     });
+    if (epoch != _scopeEpoch || origin != target || workspace != selectedWorkspace) {
+      throw const PilotFailure('Account or workspace changed. Discarded old response.');
+    }
+    return result;
+  }
+  Future<List<Map<String,dynamic>>> conversationLinks() async {
+    if (!connected || me['role'] != 'owner') return [];
+    return _items(await _api('/v1/conversation-links'), 'links');
+  }
+  Future<void> saveConversationLink({required String provider, required String title,
+    required String project, required String url}) async {
+    await _api('/v1/conversation-links', method: 'POST', body: {
+      'provider':provider,'title':title,'project':project,'url':url});
+  }
+  Future<void> removeConversationLink(String id) async {
+    if (!RegExp(r'^[0-9a-f-]{36}
+    if (!connected || syncing) return;
+    syncing = true;
+    if (!silent) notifyListeners();
+    try {
+      final responses = await Future.wait([
+        _api('/v1/devices'), _api('/v1/runs'), _api('/v1/approvals'),
+      ]);
+      devices = _items(responses[0], 'devices');
+      runs = _items(responses[1], 'runs');
+      approvals = _items(responses[2], 'approvals');
+      try {
+        final saved = await _api('/v1/sessions');
+        sessions = _items(saved, 'sessions');
+        error = null;
+      } on PilotFailure catch (e) {
+        if (e.statusCode != 404) rethrow;
+        sessions = [];
+        error = 'The laptop backend needs the saved-session update. '
+          'Your existing devices, runs and approvals remain accessible.';
+      }
+      try {
+        final sdk = await _api('/v1/provider-sessions');
+        providerSessions = _items(sdk,'sessions');
+      } on PilotFailure catch (e) {
+        if(e.statusCode != 404) rethrow;
+        providerSessions = [];
+        // Earlier private pilots can still display existing runs and devices.
+      }
+    } catch (e) {
+      error = pilotFriendlyError(e);
+    } finally {
+      syncing = false; notifyListeners();
+    }
+  }
+  Future<List<Map<String,dynamic>>> providerHistory({
+    required String kind, required String deviceId,
+    required String sessionId,
+  }) async {
+    if(!const ['claude_agent_turn','copilot_sdk_turn'].contains(kind) ||
+       !RegExp(r'^[0-9a-f-]{36}$').hasMatch(deviceId) ||
+       !RegExp(r'^[A-Za-z0-9_-]{8,120}$').hasMatch(sessionId)){
+      throw const PilotFailure('Invalid verified SDK conversation.');
+    }
+    final path='/v1/provider-sessions/' + kind + '/' +
+      Uri.encodeComponent(sessionId) + '?deviceId=' +
+      Uri.encodeQueryComponent(deviceId);
+    final result=await _api(path);
+    return _items(result,'turns');
+  }
+  Future<Map<String, dynamic>> runDetail(String id) =>
+    _api('/v1/runs/' + Uri.encodeComponent(id));
+  Future<List<Map<String, dynamic>>> runEvents(String id) async {
+    final history=<Map<String,dynamic>>[];
+    var cursor=0;
+    for(var page=0;page<6;page++){
+      final response=await _api('/v1/runs/' +
+        Uri.encodeComponent(id) + '/events?after=' + cursor.toString());
+      final entries=_items(response,'events');
+      history.addAll(entries);
+      final next=int.tryParse(response['nextCursor']?.toString() ?? '');
+      if(entries.length<100 || next==null || next<=cursor)break;
+      cursor=next;
+    }
+    return history;
+  }
+  Future<Map<String,dynamic>> requestTurn({
+    required Map<String, dynamic> device, required String kind,
+    required String mode, required String prompt, String? sessionId,
+  }) async {
+    if (!connected) throw const PilotFailure('Sign in securely first.');
+    if (kind == 'local_ai_turn' && (mode != 'read_only' || sessionId != null)) {
+      throw const PilotFailure('Local AI accepts fresh read-only text tasks only.');
+    }
+    if (!pilotDeviceOnline(device)) {
+      throw const PilotFailure('Laptop worker is offline. Keep the worker terminal running.');
+    }
+    if (!((device['capabilities'] as List?)?.contains(kind) ?? false)) {
+      throw const PilotFailure('This worker has not enabled that provider adapter.');
+    }
+    Map<String, dynamic>? verified;
+    if (kind == 'codex_cli_turn') {
+      for (final found in sessions) {
+        if (found['sessionId'] == sessionId &&
+            found['deviceId'] == device['id']) {
+          verified = found;
+          break;
+        }
+      }
+      if (verified == null) {
+        throw const PilotFailure('Select an actual discovered Codex session on this laptop.');
+      }
+      final lastSync = DateTime.tryParse(verified['syncedAt']?.toString() ?? '');
+      if (lastSync == null ||
+          DateTime.now().difference(lastSync).inMinutes > 5) {
+        throw const PilotFailure('Saved Codex list is stale. Refresh while the laptop worker is online.');
+      }
+    }
+    Map<String,dynamic>? sdk;
+    if(sessionId != null &&
+       const ['claude_agent_turn','copilot_sdk_turn'].contains(kind)){
+      for(final found in providerSessions){
+        if(found['sessionId']==sessionId &&
+           found['deviceId']==device['id'] && found['kind']==kind){
+          sdk=found;
+          break;
+        }
+      }
+      if(sdk==null){
+        throw const PilotFailure('Select a verified saved SDK session for this worker, or start a new approved session.');
+      }
+    }
+    final cwd = kind == 'codex_cli_turn'
+      ? verified!['cwd']?.toString() ?? ''
+      : sdk != null ? sdk['cwd']?.toString() ?? ''
+      : device['workspace_root']?.toString() ?? '';
+    if (kind != 'workspace_inventory' && cwd.isEmpty) {
+      throw const PilotFailure('Worker has not verified an enrolled project folder.');
+    }
+    final created = await _api('/v1/runs', method: 'POST',
+      headers: {'idempotency-key': _requestKey()},
+      body: {'deviceId': device['id'], 'kind': kind, 'mode': mode,
+        'prompt': prompt, 'cwd': cwd,
+        if (sessionId != null && sessionId.isNotEmpty) 'sessionId': sessionId});
+    await refresh();
+    // The server, not the mobile UI, decides whether this is already
+    // queued by its verified owner or requires independent approval.
+    return created;
+  }
+  Future<void> cancelRun(String id) async {
+    if (!RegExp(r'^[0-9a-f-]{36}' + r'$').hasMatch(id)) {
+      throw const PilotFailure('Invalid supervised run identifier.');
+    }
+    await _api('/v1/runs/' + Uri.encodeComponent(id) + '/cancel',
+      method: 'POST', body: {});
+    await refresh();
+  }
+  Future<void> acknowledgeInterruptedRun(String id) async {
+    if (!RegExp(r'^[0-9a-f-]{36}' + r'$').hasMatch(id)) {
+      throw const PilotFailure('Invalid interrupted run identifier.');
+    }
+    await _api('/v1/runs/' + Uri.encodeComponent(id) +
+      '/resolve-interrupted',method: 'POST',
+      body: {'confirm':'MARK_INTERRUPTED_RUN_FAILED'});
+    await refresh();
+  }
+  Future<void> decide(Map<String, dynamic> item, bool approve) async {
+    final id = item['id']?.toString() ?? '';
+    final hash = item['action_hash']?.toString() ?? '';
+    if (!RegExp(r'^[a-f0-9-]{36}$').hasMatch(id) ||
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) {
+      throw const PilotFailure('Approval fingerprint is missing or invalid.');
+    }
+    if (approve && item['actionable'] != true) {
+      throw const PilotFailure('Request is no longer safe to approve.');
+    }
+    await _api('/v1/approvals/' + Uri.encodeComponent(id) + '/decision',
+      method: 'POST',
+      body: {'approve': approve, 'expectedActionHash': hash});
+    await refresh();
+  }
+  Future<Map<String, dynamic>> inspectPairing(String link) async {
+    if (me['role'] != 'owner' || origin == null) {
+      throw const PilotFailure('Only a signed-in owner can enroll a worker.');
+    }
+    return _api('/v1/devices/enrollments/inspect', method: 'POST',
+      body: {'pairingToken': pilotPairingToken(link, origin!)});
+  }
+  Future<void> approvePairing(String link, String expectedFingerprint) async {
+    if (me['role'] != 'owner' || origin == null) {
+      throw const PilotFailure('Only the workspace owner may approve enrollment.');
+    }
+    if (!RegExp(r'^[a-f0-9]{24}$').hasMatch(expectedFingerprint)) {
+      throw const PilotFailure('Worker fingerprint is not valid.');
+    }
+    await _api('/v1/devices/enrollments/approve', method: 'POST',
+      body: {'pairingToken': pilotPairingToken(link, origin!),
+        'expectedFingerprint': expectedFingerprint});
+    await refresh();
+  }
+
+  Future<void> revokeDevice(Map<String, dynamic> device) async {
+    if (me['role'] != 'owner') {
+      throw const PilotFailure('Only the owner can revoke a trusted device.');
+    }
+    final id = device['id']?.toString() ?? '';
+    if (!RegExp(r'^[0-9a-f-]{36}' + r'$').hasMatch(id)) {
+      throw const PilotFailure('Device identifier was not verified.');
+    }
+    await _api('/v1/devices/' + Uri.encodeComponent(id) + '/revoke',
+      method: 'POST', body: {});
+    await refresh();
+  }
+  Future<void> signOut() async {
+    _timer?.cancel();
+    _scopeEpoch++;
+    _tokens = null;
+    await _store.clear();
+    _tokens = null; _config = null; me = {};
+    _refreshInProgress = null;
+    _rememberDevice = false;
+    hasSavedSession = false;
+    devices = []; runs = []; approvals = []; sessions = []; providerSessions = [];
+    error = null; selectedWorkspace = null; notifyListeners();
+  }
+  void _startPolling() {
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(seconds: 6),
+      (_) => refresh(silent: true));
+  }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) _timer?.cancel();
+    if (state == AppLifecycleState.resumed && connected) {
+      _startPolling();
+      unawaited(refresh());
+    }
+  }
+  @override
+  void dispose() {
+    _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+}
+
+String pilotFriendlyError(Object error) {
+  if (error is PilotFailure) return error.message;
+  if (error is HandshakeException || error is TlsException) {
+    return 'Private HTTPS certificate check failed. Check Tailscale certificates and your phone clock.';
+  }
+  if (error is SocketException) {
+    return 'Cannot reach your private PC. Check Tailscale VPN on your phone and START-O-AGENT.cmd on the laptop.';
+  }
+  if (error is TimeoutException) {
+    return 'Private server timed out. Keep the PC awake and retry.';
+  }
+  if (error is HttpException) {
+    return 'Private server connection ended unexpectedly. Check the one-click launcher.';
+  }
+  return 'Secure operation failed. Check your private server or sign in again.';
+}
+
+/// Safe, stage-specific login guidance. Do not display raw platform exceptions:
+/// they can contain internal URLs, OAuth codes or other sensitive data.
+String pilotLoginStageError(Object error, String stage) {
+  if (error is PilotFailure) {
+    if (error.statusCode == 401 || error.statusCode == 403) {
+      return 'Your O-AGENT account was not authorized. Sign in again and confirm your PC owner account (HTTP ${error.statusCode}).';
+    }
+    if (error.statusCode == 404 && stage == 'configuration') {
+      return 'The private server is missing /v1/public-config. Start the updated secure pilot with START-O-AGENT.cmd.';
+    }
+    return error.message;
+  }
+  if (error is HandshakeException || error is TlsException ||
+      error is SocketException || error is TimeoutException ||
+      error is HttpException) {
+    return pilotFriendlyError(error);
+  }
+  switch (stage) {
+    case 'health':
+      return 'Cannot verify PC health (NET-01). Check Tailscale VPN on both devices and restart START-O-AGENT.cmd.';
+    case 'configuration':
+      return 'Cannot read native login configuration (API-02). Confirm the PC launcher reports [PASS] and the private URL is correct.';
+    case 'identity':
+      return 'Cannot reach Keycloak identity service (ID-03). Check Tailscale HTTPS and the PC launcher identity check.';
+    case 'android-auth':
+      if (error is PlatformException) {
+        if (error.code == 'no_browser_available') {
+          return 'No compatible secure Android browser is available (AUTH-BROWSER). Install or enable Chrome and retry.';
+        }
+        if (error.code == 'null_activity') {
+          return 'Android sign-in was interrupted (AUTH-ACTIVITY). Reopen O-AGENT and try again.';
+        }
+        return 'Android secure sign-in failed to open or return (AUTH-04). Update Chrome, verify the native OAuth client in START-O-AGENT.cmd, and retry.';
+      }
+      return 'Secure sign-in could not finish (AUTH-04). Test the private connection; if it passes, check Keycloak mobile login and the Android browser callback.';
+    case 'account':
+      return 'Sign-in returned, but your O-AGENT account could not be verified (AUTH-05). Check the PC identity service and signed-in account.';
+    case 'phone-storage':
+      return 'Android secure session storage failed (PHONE-06). Try signing in with Remember this phone unchecked.';
+    default:
+      return pilotFriendlyError(error);
+  }
+}
+String _requestKey() {
+  final secure = Random.secure();
+  return base64UrlEncode(List<int>.generate(24, (_) => secure.nextInt(256)))
+    .replaceAll('=', '');
+}
+).hasMatch(id)) {
+      throw const PilotFailure('Invalid conversation link ID.');
+    }
+    await _api('/v1/conversation-links/' + Uri.encodeComponent(id), method: 'DELETE');
   }
   Future<void> refresh({bool silent = false}) async {
     if (!connected || syncing) return;

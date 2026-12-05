@@ -10,6 +10,8 @@ import '../core/agent_directory.dart';
 import 'native_sdk_sessions.dart';
 import '../theme.dart';
 import 'unified_remote_workspace.dart';
+import 'floating_ai_assistant.dart';
+import 'native_conversation_links.dart';
 
 const _ink=OTheme.ink, _muted=Color(0xFF66757D), _line=Color(0xFFDCE6E9);
 String _val(dynamic x,[String missing='—']) => x==null||x.toString().isEmpty?
@@ -44,6 +46,15 @@ class _NativePilotShellState extends State<NativePilotShell>{
   late final NativePilotController c=widget.pilot??NativePilotController();
   final endpoint=TextEditingController();
   int tab=0;
+  Alignment assistantPosition=Alignment.bottomRight;
+  void _openAssistant() => Navigator.of(context).push(MaterialPageRoute<void>(
+    builder: (_) => FloatingAiAssistant(pilot:c,
+      onRun:(ctx,id)=>Navigator.of(ctx).push(MaterialPageRoute<void>(
+        builder:(_)=>NativeRunDetail(c:c,id:id))),
+      onOpenSessions:()=>setState(()=>tab=1),
+      onOpenInbox:()=>setState(()=>tab=3))));
+  void _openLinks() => Navigator.of(context).push(MaterialPageRoute<void>(
+    builder: (_) => NativeConversationLinks(pilot:c)));
   bool rememberDevice=false;
   @override void initState(){
     super.initState();c.addListener(_changed);
@@ -194,12 +205,14 @@ class _NativePilotShellState extends State<NativePilotShell>{
         middle: const Text('O-AGENT',
           style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800,
             color: _ink)),
-        trailing: CupertinoButton(
-          padding: EdgeInsets.zero,
-          onPressed: c.syncing ? null : c.refresh,
-          child: const Icon(CupertinoIcons.refresh, color: OTheme.violet)),
+        trailing: Row(mainAxisSize:MainAxisSize.min,children:[
+          IconButton(tooltip:'Private AI conversations', onPressed:_openLinks,
+            icon:const Icon(Icons.bookmarks_outlined,color:OTheme.violet)),
+          IconButton(tooltip:'Refresh',onPressed:c.syncing?null:c.refresh,
+            icon:const Icon(CupertinoIcons.refresh,color:OTheme.violet)),
+        ]),
       ),
-      body: SafeArea(child: Column(children: [
+      body: SafeArea(child: Stack(children:[Column(children: [
         if (c.error != null) MaterialBanner(
           content: Text(c.error!, maxLines: 3),
           actions: [TextButton(onPressed: c.refresh,
@@ -218,6 +231,16 @@ class _NativePilotShellState extends State<NativePilotShell>{
             agents: () => setState(() => tab = 0),
             devices: _nativeDevices),
         ])),
+      ]),
+        Align(alignment:assistantPosition,child:Padding(padding:const EdgeInsets.all(14),
+          child:GestureDetector(onPanUpdate:(d)=>setState((){
+            final size=MediaQuery.sizeOf(context);
+            assistantPosition=Alignment(
+              (assistantPosition.x+d.delta.dx*2/size.width).clamp(-1.0,1.0).toDouble(),
+              (assistantPosition.y+d.delta.dy*2/size.height).clamp(-1.0,1.0).toDouble());
+          }),child:FloatingActionButton(heroTag:'oagent-assistant',
+            tooltip:'O-AGENT AI assistant',onPressed:_openAssistant,
+            child:const Icon(Icons.smart_toy_outlined))))),
       ])),
       bottomNavigationBar: CupertinoTabBar(
         currentIndex: tab,
@@ -332,7 +355,7 @@ class _WorkState extends State<_Work>{
     setState(()=>sending=true);
     try{
       final created=await widget.c.requestTurn(device:machine,kind:kind,
-        mode:mode,prompt:text,sessionId:kind=='codex_cli_turn'
+        mode:kind=='local_ai_turn'?'read_only':mode,prompt:text,sessionId:kind=='codex_cli_turn'
           ?savedSessionId:null);
       if(!mounted)return;
       prompt.clear();
@@ -353,7 +376,7 @@ class _WorkState extends State<_Work>{
     final available=((selected?['capabilities'] as List?)??[])
       .map((x)=>x.toString()).where((x)=>const [
         'codex_cli_turn','claude_agent_turn',
-        'copilot_sdk_turn'].contains(x)).toList();
+        'copilot_sdk_turn','local_ai_turn'].contains(x)).toList();
     // A provider conversation is preferred over diagnostic inventory.
     final kind=preferredAgentOperation(available,selected:operation);
     final savedForDevice=widget.c.sessions
@@ -481,7 +504,7 @@ class _WorkState extends State<_Work>{
               'or Copilot SDK. Workspace inventory is not an AI chat.',
               style:TextStyle(color:_muted,height:1.5)),
             const SizedBox(height:12),
-            DropdownButtonFormField<String>(initialValue:mode,
+            DropdownButtonFormField<String>(key:ValueKey('mode-'+(kind??'')),initialValue:kind=='local_ai_turn'?'read_only':mode,
               decoration:const InputDecoration(labelText:'Permission mode',
                 border:OutlineInputBorder()),
               items:const [
@@ -489,7 +512,7 @@ class _WorkState extends State<_Work>{
                   child:Text('Read only')),
                 DropdownMenuItem(value:'workspace_write',
                   child:Text('Project edits (separate tool approvals)')),
-              ],onChanged:(v)=>setState(()=>mode=v??'read_only')),
+              ],onChanged:kind=='local_ai_turn'?null:(v)=>setState(()=>mode=v??'read_only')),
             if(kind=='codex_cli_turn')...[
               const SizedBox(height:12),
               if(savedForDevice.isEmpty)
