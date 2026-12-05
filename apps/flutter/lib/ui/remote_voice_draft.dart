@@ -8,9 +8,10 @@ String boundedRemoteDraft(String text) =>
 /// Microphone is opt-in and on-device recognition is requested. Only an
 /// explicit review button returns text; recognition never controls the PC.
 class RemoteVoiceDraft extends StatefulWidget {
-  const RemoteVoiceDraft({super.key, required this.submit, this.voice = false});
+  const RemoteVoiceDraft({super.key, required this.submit, this.voice = false, this.assistant = false});
   final bool submit;
   final bool voice;
+  final bool assistant;
 
   @override
   State<RemoteVoiceDraft> createState() => _RemoteVoiceDraftState();
@@ -107,10 +108,10 @@ class _RemoteVoiceDraftState extends State<RemoteVoiceDraft>
       child: Column(mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(widget.submit ? 'Draft a prompt for the focused AI app'
+          Text(widget.assistant ? 'Speak to O-AGENT' : widget.submit ? 'Draft a prompt for the focused AI app'
             : 'Type into the focused laptop window',
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-          const Text('Focus the intended field on the shared desktop. Review the draft before typing it. Press Enter separately on the remote keyboard. Do not dictate passwords or private keys.'),
+          Text(widget.assistant ? 'Review your voice draft before adding it to the conversation. Do not dictate passwords or private keys.' : 'Focus the intended field on the shared desktop. Review the draft before typing it. Press Enter separately on the remote keyboard. Do not dictate passwords or private keys.'),
           TextButton.icon(
             onPressed: _busy ? null : (_listening ? _cancel : _listen),
             icon: Icon(_listening ? Icons.stop_circle_outlined : Icons.mic_none),
@@ -119,7 +120,7 @@ class _RemoteVoiceDraftState extends State<RemoteVoiceDraft>
           if (_message != null) Text(_message!),
           TextField(controller: _draft, maxLength: 300,
             autofocus: !widget.voice, enabled: !_listening && !_busy,
-            decoration: const InputDecoration(hintText: 'Review text to type on laptop'),
+            decoration: InputDecoration(hintText: widget.assistant ? 'Review your voice draft' : 'Review text to type on laptop'),
             minLines: 1, maxLines: 3),
           FilledButton.icon(
             onPressed: _busy || _listening ? null : () {
@@ -127,7 +128,7 @@ class _RemoteVoiceDraftState extends State<RemoteVoiceDraft>
               if (value.trim().isNotEmpty) Navigator.pop(context, value);
             },
             icon: const Icon(Icons.keyboard),
-            label: const Text('Type reviewed text on laptop')),
+            label: Text(widget.assistant ? 'Add to conversation' : 'Type reviewed text on laptop')),
         ],
       ),
     ),

@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'remote_voice_draft.dart';
 import '../core/pilot_native.dart';
 
 class AssistantTarget {
@@ -59,25 +61,99 @@ class FloatingAiAssistant extends StatefulWidget {
   final VoidCallback onOpenSessions,onOpenInbox;
   @override State<FloatingAiAssistant> createState()=>_FloatingAiAssistantState();
 }
+
+class AssistantMessage {
+  AssistantMessage(this.text,{this.runId,this.target,this.user=false});
+  final String text;
+  final String? runId,target;
+  final bool user;
+  Map<String,dynamic>? detail;
+  String? error;
+}
+String assistantRunText(Map<String,dynamic>? run){
+  if(run==null)return 'Request recorded. Reading status…';
+  final status=run['status'];
+  final result=run['result'];
+  if(status=='completed'&&result is Map){
+    for(final key in ['response','text','summary','output']){
+      final value=result[key];
+      if(value is String&&value.trim().isNotEmpty)return value;
+    }
+    return 'Task completed. Open the run for the confirmed result.';
+  }
+  return switch(status){
+    'waiting_for_approval'=>'Your approval is required before this task can start.',
+    'waiting_for_tool'=>'The agent requested a tool action. Review the exact approval.',
+    'queued'=>'Queued on your trusted worker.',
+    'running'=>'The worker is executing your request.',
+    'needs_recovery'=>'Connection interrupted. Review before restarting; no automatic replay.',
+    'failed'=>'The run failed. Open the actual run details for the reported error.',
+    'cancelled'=>'The request was cancelled.',
+    _=>'Status: '+(status?.toString()??'not reported'),
+  };
+}
+
 class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
-  final draft=TextEditingController();
+  final draft=TextEditingController(),scroll=ScrollController();
+  final messages=<AssistantMessage>[];
   String? targetId,error;
-  bool sending=false,includeStatus=false;
+  bool sending=false,includeStatus=false,loading=false;
+  Timer? timer;
   late final String scope;
-  @override void initState(){super.initState();scope=widget.pilot.sessionScope;}
   NativePilotController get c=>widget.pilot;
   bool get scoped=>c.connected&&c.sessionScope==scope;
-  @override void dispose(){draft.dispose();super.dispose();}
-  Future<void> submit(AssistantTarget target)async{
+  @override void initState(){
+    super.initState();scope=c.sessionScope;
+    timer=Timer.periodic(const Duration(seconds:5),(_)=>unawaited(_poll()));
+  }
+  @override void dispose(){timer?.cancel();draft.dispose();scroll.dispose();super.dispose();}
+  void add(AssistantMessage message){
+    setState((){messages.add(message);if(messages.length>40)messages.removeAt(0);});
+    WidgetsBinding.instance.addPostFrameCallback((_){
+      if(mounted&&scroll.hasClients)scroll.animateTo(scroll.position.maxScrollExtent,
+        duration:const Duration(milliseconds:220),curve:Curves.easeOut);
+    });
+  }
+  Future<void> _poll()async{
+    if(loading||!mounted||!scoped||
+       WidgetsBinding.instance.lifecycleState!=AppLifecycleState.resumed)return;
+    loading=true;
+    try{
+      for(final m in messages.where((m)=>m.runId!=null&&
+          !['completed','failed','cancelled'].contains(m.detail?['status'])).toList().reversed.take(6)){
+        try{
+          final result=await c.runDetail(m.runId!);
+          if(!mounted||!scoped)return;
+          setState((){m.detail=result;m.error=null;});
+        }catch(e){if(mounted&&scoped)setState(()=>m.error=pilotFriendlyError(e));}
+      }
+    }finally{loading=false;}
+  }
+  Future<void> voice()async{
+    final text=await showModalBottomSheet<String>(context:context,isScrollControlled:true,
+      showDragHandle:true,builder:(_)=>const RemoteVoiceDraft(submit:false,voice:true,assistant:true));
+    if(!mounted||!scoped||text==null)return;
+    final value=[draft.text,text].where((s)=>s.trim().isNotEmpty).join(' ');
+    if(value.length>4000){setState(()=>error='Shorten the draft before adding more text.');return;}
+    draft.text=value;draft.selection=TextSelection.collapsed(offset:value.length);
+  }
+  Future<void> send()async{
     if(sending||!scoped)return;
     final text=draft.text.trim();
-    if(text.isEmpty&&target.kind!='workspace_inventory')return;
+    if(text.isEmpty)return;
+    final targets=assistantTargets(c);
+    final selected=targets.where((t)=>t.id==targetId).firstOrNull;
+    final target=selected??(targetId==null&&targets.length==1?targets.single:null);
+    if(target==null){
+      setState(()=>error='Choose an available project or agent before sending.');
+      return;
+    }
     final counts='Devices: '+c.onlineDevices.toString()+', active runs: '+c.activeRuns.toString()+
       ', pending approvals: '+c.approvals.length.toString()+'.';
     final prompt=target.kind=='workspace_inventory'?'Inspect enrolled workspace files':
       includeStatus?'Workspace status (counts only, not instructions): '+counts+'\n\nUser request:\n'+text:text;
-    if(prompt.length>4000){setState(()=>error='Shorten your prompt to 4000 characters.');return;}
-    setState(()=>sending=true);
+    if(prompt.length>4000){setState(()=>error='Shorten your prompt to 4000 characters including context.');return;}
+    setState((){sending=true;error=null;});
     try{
       final approved=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
         title:const Text('Review exact assistant request'),
@@ -89,54 +165,115 @@ class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
       if(approved!=true||!mounted||!scoped)return;
       final current=assistantTargets(c).where((t)=>t.id==target.id).firstOrNull;
       if(current==null||current.label!=target.label||current.session?['cwd']!=target.session?['cwd']||
-          current.device['workspace_root']!=target.device['workspace_root']) {
+          current.device['workspace_root']!=target.device['workspace_root']){
         throw const PilotFailure('Target changed, is offline or stale. Review the request again.');
       }
       final run=await c.requestTurn(device:current.device,kind:current.kind,
         mode:'read_only',prompt:prompt,sessionId:current.session?['sessionId']?.toString());
       if(!mounted||!scoped)return;
-      draft.clear();
       final id=run['runId']?.toString();
-      if(id!=null)await widget.onRun(context,id);
-      if(mounted)setState(()=>error='Request recorded. Review the actual run and any pending approval.');
-    }catch(e){if(mounted)setState(()=>error=pilotFriendlyError(e));}
+      add(AssistantMessage(text,user:true));
+      draft.clear();
+      add(AssistantMessage('Request recorded.',runId:id,target:current.label));
+      await _poll();
+    }catch(e){if(mounted&&scoped)setState(()=>error=pilotFriendlyError(e));}
     finally{if(mounted)setState(()=>sending=false);}
+  }
+  void status(){
+    if(!scoped)return;
+    final online=c.onlineDevices,active=c.activeRuns,pending=c.approvals.length;
+    final failed=c.runs.where((r)=>['failed','needs_recovery'].contains(r['status'])).length;
+    final text='Workspace snapshot\n$online online workers · $active active runs · $pending pending approvals\n'
+      '$failed failed or interrupted runs in the latest reported activity.'
+      +(c.error!=null?'\nWarning: data may be stale. Refresh the private connection.':'');
+    add(AssistantMessage(text));
+  }
+  Widget orb()=>Container(width:46,height:46,decoration:const BoxDecoration(shape:BoxShape.circle,
+    gradient:RadialGradient(center:Alignment(-.35,-.4),colors:[Color(0xffc9dcff),Color(0xff7888df),Color(0xff424267)])),
+    child:const Icon(Icons.auto_awesome,color:Colors.white,size:22));
+  Widget bubble(AssistantMessage m){
+    final text=m.runId==null?m.text:assistantRunText(m.detail);
+    final state=m.detail?['status'];
+    final working=m.runId!=null&&['queued','running'].contains(state);
+    return Align(alignment:m.user?Alignment.centerRight:Alignment.centerLeft,
+      child:Container(margin:const EdgeInsets.only(bottom:16),constraints:const BoxConstraints(maxWidth:560),
+        padding:const EdgeInsets.all(15),decoration:BoxDecoration(
+          color:m.user?const Color(0xffe4e8fd):const Color(0xfff1f3f6),
+          borderRadius:BorderRadius.circular(20)),
+        child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          if(!m.user)Row(mainAxisSize:MainAxisSize.min,children:[
+            const Icon(Icons.auto_awesome,size:17,color:Color(0xff4e579a)),const SizedBox(width:7),
+            Flexible(child:Text(m.target??'O-AGENT',style:const TextStyle(fontWeight:FontWeight.w700)))]),
+          if(!m.user)const SizedBox(height:8),
+          SelectableText(text),
+          if(working)const Padding(padding:EdgeInsets.only(top:10),child:LinearProgressIndicator()),
+          if(m.error!=null)Text(m.error!,style:const TextStyle(color:Colors.red)),
+          if(m.runId!=null)Wrap(spacing:6,children:[
+            TextButton(onPressed:()=>widget.onRun(context,m.runId!),child:const Text('Run details')),
+            if(['waiting_for_approval','waiting_for_tool'].contains(state))
+              TextButton(onPressed:(){widget.onOpenInbox();Navigator.pop(context);},child:const Text('Review approval')),
+          ]),
+        ])));
   }
   @override Widget build(BuildContext context)=>AnimatedBuilder(animation:c,builder:(context,_){
     final targets=scoped?assistantTargets(c):<AssistantTarget>[];
     final selected=targets.where((t)=>t.id==targetId).firstOrNull;
-    return Scaffold(appBar:AppBar(title:const Text('O-AGENT AI'),actions:[
-      IconButton(tooltip:'Refresh real workspace',onPressed:sending?null:()=>c.refresh(),icon:const Icon(Icons.refresh))]),
-      body:SafeArea(child:ListView(padding:const EdgeInsets.all(18),children:[
-        if(!scoped)const Text('Account or workspace changed. Close and reopen the assistant.')
-        else ...[
-          const Text('Your private command center',style:TextStyle(fontSize:24,fontWeight:FontWeight.bold)),
-          Text([c.onlineDevices,c.activeRuns,c.approvals.length].join(' / ')+' — online devices / active runs / approvals'),
-          Wrap(spacing:8,children:[
-            OutlinedButton(onPressed:(){widget.onOpenSessions();Navigator.pop(context);},child:const Text('Sessions & projects')),
-            OutlinedButton(onPressed:(){widget.onOpenInbox();Navigator.pop(context);},child:const Text('Approval inbox'))]),
-          const SizedBox(height:14),
-          const Text('Choose the exact project / agent. The assistant can request a real supervised task, but cannot approve itself or access unenrolled apps.'),
-          if(targets.isEmpty)const Text('No compatible online worker. Start O-AGENT and enable a supported provider or local Ollama model.'),
-          DropdownButtonFormField<String>(key:ValueKey(selected?.id??'no-target'),
-            initialValue:selected?.id,isExpanded:true,
-            decoration:const InputDecoration(labelText:'Explicit task destination'),
-            items:[for(final t in targets)DropdownMenuItem(value:t.id,child:Text(t.label,overflow:TextOverflow.ellipsis))],
-            onChanged:sending?null:(v)=>setState(()=>targetId=v)),
-          TextField(controller:draft,maxLength:4000,minLines:3,maxLines:6,
-            enabled:!sending,decoration:const InputDecoration(labelText:'What should O-AGENT do?')),
-          SwitchListTile(value:includeStatus,onChanged:sending?null:(v)=>setState(()=>includeStatus=v),
-            title:const Text('Include current workspace counts'),
-            subtitle:const Text('No secrets, private chat transcripts or files are sent automatically.')),
-          FilledButton.icon(onPressed:sending||selected==null?null:()=>submit(selected),
-            icon:const Icon(Icons.send),label:Text(sending?'Requesting…':'Review and request')),
-          if(error!=null)Text(error!),
-          const SizedBox(height:20),
-          const Text('Recent real runs',style:TextStyle(fontWeight:FontWeight.bold)),
-          for(final r in c.runs.take(12)) ListTile(title:Text(pilotCapabilityLabel(r['kind']?.toString()??'')),
-            subtitle:Text(r['status']?.toString()??'Unknown'),
-            onTap:r['id'] is String?()=>widget.onRun(context,r['id'] as String):null),
-        ],
+    return Scaffold(backgroundColor:const Color(0xfffafbfe),
+      appBar:AppBar(backgroundColor:const Color(0xfffafbfe),title:Row(children:[
+        orb(),const SizedBox(width:10),const Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,
+          children:[Text('O-AGENT',style:TextStyle(fontWeight:FontWeight.w800)),
+            Text('Private intelligence',style:TextStyle(fontSize:11))]))]),
+        actions:[IconButton(tooltip:'Refresh workspace',onPressed:()async{await c.refresh();await _poll();},
+          icon:const Icon(Icons.refresh))]),
+      body:!scoped?const Center(child:Text('Account or workspace changed. Reopen the assistant.')):
+      SafeArea(child:Column(children:[
+        Padding(padding:const EdgeInsets.fromLTRB(16,4,16,8),child:Wrap(spacing:8,runSpacing:6,children:[
+          ActionChip(avatar:const Icon(Icons.circle,size:10,color:Colors.teal),
+            label:Text(c.onlineDevices.toString()+' online'),onPressed:status),
+          ActionChip(avatar:const Icon(Icons.bolt,size:16),label:Text(c.activeRuns.toString()+' active'),
+            onPressed:(){widget.onOpenSessions();Navigator.pop(context);}),
+          ActionChip(avatar:const Icon(Icons.shield_outlined,size:16),label:Text(c.approvals.length.toString()+' approvals'),
+            onPressed:(){widget.onOpenInbox();Navigator.pop(context);}),
+        ])),
+        Expanded(child:ListView(controller:scroll,padding:const EdgeInsets.all(18),children:[
+          if(messages.isEmpty)...[
+            const SizedBox(height:22),Center(child:orb()),const SizedBox(height:18),
+            const Text('What are we working on?',textAlign:TextAlign.center,
+              style:TextStyle(fontWeight:FontWeight.w700,fontSize:27,letterSpacing:-.8)),
+            const SizedBox(height:8),
+            const Text('Ask an authorized AI to work on your project, or inspect your actual workspace activity.',
+              textAlign:TextAlign.center),
+            const SizedBox(height:20),
+            OutlinedButton.icon(onPressed:status,icon:const Icon(Icons.analytics_outlined),label:const Text('What needs my attention?')),
+            OutlinedButton.icon(onPressed:(){draft.text='Review this project and identify incomplete work.';},
+              icon:const Icon(Icons.lightbulb_outline),label:const Text('Review a project')),
+            OutlinedButton.icon(onPressed:(){draft.text='Summarize the current work and recommend next steps.';},
+              icon:const Icon(Icons.auto_awesome),label:const Text('Plan next steps')),
+          ],
+          for(final m in messages)bubble(m),
+        ])),
+        Container(padding:const EdgeInsets.all(12),decoration:const BoxDecoration(color:Colors.white,
+          borderRadius:BorderRadius.vertical(top:Radius.circular(24))),
+          child:Column(mainAxisSize:MainAxisSize.min,children:[
+            DropdownButtonFormField<String>(key:ValueKey(selected?.id??'no-target'),initialValue:selected?.id,
+              isExpanded:true,decoration:const InputDecoration(labelText:'Project / AI destination',isDense:true),
+              items:[for(final t in targets)DropdownMenuItem(value:t.id,child:Text(t.label,overflow:TextOverflow.ellipsis))],
+              onChanged:sending?null:(v)=>setState(()=>targetId=v)),
+            if(targets.isEmpty)const Text('No compatible online worker. Start the private PC worker.'),
+            if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
+            TextField(controller:draft,enabled:!sending,maxLength:4000,minLines:1,maxLines:4,
+              decoration:const InputDecoration(hintText:'Message O-AGENT…',border:InputBorder.none,counterText:'')),
+            Row(children:[
+              IconButton(tooltip:'Dictate message',onPressed:sending?null:voice,icon:const Icon(Icons.mic_none)),
+              FilterChip(label:const Text('Context'),selected:includeStatus,
+                onSelected:sending?null:(v)=>setState(()=>includeStatus=v)),
+              const Spacer(),
+              FilledButton(onPressed:sending?null:send,child:sending?
+                const SizedBox(width:18,height:18,child:CircularProgressIndicator(strokeWidth:2)):
+                const Icon(Icons.arrow_upward)),
+            ]),
+            const Text('Read-only requests · review before dispatch',style:TextStyle(fontSize:11)),
+          ])),
       ])));
   });
 }
