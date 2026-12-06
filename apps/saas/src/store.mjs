@@ -8,7 +8,7 @@ export const createPool=config=>new Pool({
   connectionTimeoutMillis:5000,idleTimeoutMillis:30000,
   application_name:"oagent_saas",
 });
-const migrationFiles=["001_init.sql","002_legacy_upgrade.sql","003_team_workspaces.sql","004_codex_sessions.sql","005_codex_health.sql","006_conversation_links.sql","007_assistant_memory.sql","008_assistant_monitor.sql","009_assistant_plans.sql"];
+const migrationFiles=["001_init.sql","002_legacy_upgrade.sql","003_team_workspaces.sql","004_codex_sessions.sql","005_codex_health.sql","006_conversation_links.sql","007_assistant_memory.sql","008_assistant_monitor.sql","009_assistant_plans.sql","010_assistant_health.sql"];
 export async function migrate(pool) {
   const migrations=await Promise.all(migrationFiles.map(async name=>{
     const sql=await readFile(fileURLToPath(new URL("../sql/"+name,import.meta.url)),"utf8");

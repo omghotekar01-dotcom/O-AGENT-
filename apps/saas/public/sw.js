@@ -4,12 +4,13 @@ self.addEventListener("activate",event=>event.waitUntil(self.clients.claim()));
 self.addEventListener("push",event=>{
   let message={};
   try{message=event.data?.json()||{};}catch{}
-  if(!["approval","run_failed"].includes(message.type))return;
-  const failed=message.type==="run_failed";
+  if(!["approval","run_failed","workspace_attention"].includes(message.type))return;
+  const failed=message.type!=="approval";
+  const health=message.type==="workspace_attention";
   // Generic notification protects code, paths and sensitive prompt content.
-  event.waitUntil(self.registration.showNotification(failed?"O-AGENT task needs attention":"O-AGENT approval needed",{
-    body:failed?"Open your command center to inspect a failed task":"Open your command center to review a real agent request",
-    icon:"/icon.svg",badge:"/icon.svg",tag:failed?"oagent-run-failed":"oagent-approval",renotify:true,
+  event.waitUntil(self.registration.showNotification(health?"O-AGENT workspace needs attention":failed?"O-AGENT task needs attention":"O-AGENT approval needed",{
+    body:health?"Open your command center to review worker health or interrupted runs":failed?"Open your command center to inspect a failed task":"Open your command center to review a real agent request",
+    icon:"/icon.svg",badge:"/icon.svg",tag:health?"oagent-workspace-health":failed?"oagent-run-failed":"oagent-approval",renotify:true,
     data:{view:failed?"runs":"approvals"},
   }));
 });

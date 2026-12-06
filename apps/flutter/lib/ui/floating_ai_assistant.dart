@@ -98,6 +98,7 @@ String assistantRunText(Map<String,dynamic>? run){
     'needs_recovery'=>'Connection interrupted. Review before restarting; no automatic replay.',
     'failed'=>'The run failed. Open the actual run details for the reported error.',
     'cancelled'=>'The request was cancelled.',
+    'denied'=>'The request was denied.',
     _=>'Status: '+(status?.toString()??'not reported'),
   };
 }
@@ -130,7 +131,7 @@ class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
     loading=true;
     try{
       for(final m in messages.where((m)=>m.runId!=null&&
-          !['completed','failed','cancelled'].contains(m.detail?['status'])).toList().reversed.take(6)){
+          !['completed','failed','cancelled','denied'].contains(m.detail?['status'])).toList().reversed.take(6)){
         try{
           final result=await c.runDetail(m.runId!);
           if(!mounted||!scoped)return;
@@ -152,16 +153,23 @@ class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
     try{
       final state=await c.assistantMonitor();
       if(!mounted||!scoped)return;
-      final enabled=state['failureAlerts']==true;
-      final value=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
-        title:const Text('Background task monitoring'),
-        content:Text(enabled?'Failed-run alerts are enabled. Disable them?':
-          'Enable generic alerts when a signed worker reports a failed run. Requires browser push already configured and subscribed. The private backend must remain online.'),
-        actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
-          FilledButton(onPressed:()=>Navigator.pop(ctx,!enabled),child:Text(enabled?'Disable':'Enable'))]));
-      if(value==null||!mounted||!scoped)return;
-      await c.setAssistantMonitor(value);
-      if(mounted&&scoped)add(AssistantMessage(value?'Failed-run monitoring enabled. Browser subscription and delivery are separate.':'Failed-run monitoring disabled.'));
+      var failed=state['failureAlerts']==true,health=state['healthAlerts']==true;
+      final value=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(
+        builder:(ctx,update)=>AlertDialog(
+          title:const Text('Background project monitoring'),
+          content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+            SwitchListTile(title:const Text('Failed-run alerts'),value:failed,onChanged:(v)=>update(()=>failed=v)),
+            SwitchListTile(title:const Text('Worker health and interrupted runs'),value:health,onChanged:(v)=>update(()=>health=v)),
+            const Text('The private backend checks enrolled worker heartbeats and expired run leases. Interrupted work is never replayed automatically. Browser push must be configured separately.'),
+            if(state['healthCheckedAt']!=null)Text('Last check: '+state['healthCheckedAt'].toString()+
+              '\nOffline workers: '+state['offlineWorkers'].toString()+
+              '\nInterrupted runs: '+state['interruptedRuns'].toString()),
+          ])),
+          actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
+            FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Save preferences'))])));
+      if(value!=true||!mounted||!scoped)return;
+      await c.setAssistantMonitor(failed,healthAlerts:health);
+      if(mounted&&scoped)add(AssistantMessage('Monitoring preferences saved. Browser push delivery is separate.'));
     }catch(e){if(mounted&&scoped)setState(()=>error=pilotFriendlyError(e));}
   }
   Future<void> suggestPlan()async{

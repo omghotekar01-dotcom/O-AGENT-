@@ -60,8 +60,8 @@ export function assistantPlanState(runs){
   if(runs.some(r=>r.status==="needs_recovery"))return "needs_recovery";
   if(runs.some(r=>r.status==="waiting_for_approval"||r.status==="waiting_for_tool"))return "approval_required";
   if(runs.some(r=>r.status==="running"||r.status==="queued"))return "active";
-  if(runs.every(r=>["completed","failed","cancelled"].includes(r.status)))
-    return runs.some(r=>r.status==="failed")?"failed":runs.some(r=>r.status==="cancelled")?"cancelled":"completed";
+  if(runs.every(r=>["completed","failed","cancelled","denied"].includes(r.status)))
+    return runs.some(r=>r.status==="failed")?"failed":runs.some(r=>r.status==="denied")?"denied":runs.some(r=>r.status==="cancelled")?"cancelled":"completed";
   return "unknown";
 }
 export async function listAssistantPlans(client){
@@ -76,12 +76,16 @@ export async function listAssistantPlans(client){
   });
 }
 export async function assistantMonitor(client){
-  const {rows}=await client.query("SELECT failure_alerts,updated_at FROM assistant_monitor LIMIT 1");
-  return {failureAlerts:rows[0]?.failure_alerts===true,updatedAt:rows[0]?.updated_at??null};
+  const {rows}=await client.query("SELECT failure_alerts,health_alerts,health_checked_at,offline_workers,interrupted_runs,updated_at FROM assistant_monitor LIMIT 1");
+  const row=rows[0];
+  return {failureAlerts:row?.failure_alerts===true,healthAlerts:row?.health_alerts===true,
+    healthCheckedAt:row?.health_checked_at??null,offlineWorkers:row?.offline_workers??0,
+    interruptedRuns:row?.interrupted_runs??0,updatedAt:row?.updated_at??null};
 }
 export async function setAssistantMonitor(client,tenantId,identity,body){
-  if(typeof body?.failureAlerts!=="boolean")throw httpError(400,"Choose whether failed-run alerts are enabled");
-  await client.query("INSERT INTO assistant_monitor(tenant_id,failure_alerts) VALUES($1,$2) ON CONFLICT(tenant_id) DO UPDATE SET failure_alerts=EXCLUDED.failure_alerts,updated_at=now()",[tenantId,body.failureAlerts]);
-  await audit(client,tenantId,identity.subject,"assistant_monitor.changed",tenantId,{failureAlerts:body.failureAlerts});
+  if(typeof body?.failureAlerts!=="boolean"||(body.healthAlerts!==undefined&&typeof body.healthAlerts!=="boolean"))
+    throw httpError(400,"Choose valid assistant monitoring preferences");
+  await client.query("INSERT INTO assistant_monitor(tenant_id,failure_alerts,health_alerts) VALUES($1,$2,COALESCE($3::boolean,false)) ON CONFLICT(tenant_id) DO UPDATE SET failure_alerts=EXCLUDED.failure_alerts,health_alerts=COALESCE($3::boolean,assistant_monitor.health_alerts),health_digest=CASE WHEN $3::boolean IS NOT NULL AND $3::boolean IS DISTINCT FROM assistant_monitor.health_alerts THEN NULL ELSE assistant_monitor.health_digest END,updated_at=now()",[tenantId,body.failureAlerts,body.healthAlerts??null]);
+  await audit(client,tenantId,identity.subject,"assistant_monitor.changed",tenantId,{failureAlerts:body.failureAlerts,...(body.healthAlerts!==undefined?{healthAlerts:body.healthAlerts}:{})});
   return assistantMonitor(client);
 }

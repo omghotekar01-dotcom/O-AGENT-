@@ -17,6 +17,7 @@ import {listProviderSessions,providerSessionHistory} from "./provider-sessions.m
 import {sessionDirectory} from "./session-directory.mjs";
 import {listAssistantMemory,saveAssistantMemory,removeAssistantMemory} from "./assistant-memory.mjs";
 import {createAssistantPlan,listAssistantPlans,assistantMonitor,setAssistantMonitor} from "./assistant-orchestration.mjs";
+import {startAssistantHealthMonitor} from "./assistant-health.mjs";
 import {listConversationLinks,saveConversationLink,removeConversationLink} from "./conversation-links.mjs";
 import {storeCodexSessions,listCodexSessions} from "./codex-sessions.mjs";
 import {listWorkspaces,listTeamMembers,createTeamInvite,redeemTeamInvite,removeTeamMember,renameWorkspace} from "./team.mjs";
@@ -459,10 +460,11 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).hr
   clean();
   const retention=setInterval(clean,60*60*1000);
   retention.unref();
+  const healthMonitor=startAssistantHealthMonitor(pool,config);
   const app=makeSaasServer({config,pool});
   app.server.listen(config.port,config.host,()=>console.log(
     "O-AGENT isolated SaaS control plane ready on "+config.host+":"+config.port));
-  const shutdown=async()=>{clearInterval(retention);await app.close();await pool.end();};
+  const shutdown=async()=>{clearInterval(retention);await healthMonitor.stop();await app.close();await pool.end();};
   process.once("SIGTERM",()=>void shutdown());
   process.once("SIGINT",()=>void shutdown());
 }

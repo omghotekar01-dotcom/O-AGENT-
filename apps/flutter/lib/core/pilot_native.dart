@@ -425,8 +425,8 @@ class NativePilotController extends ChangeNotifier with WidgetsBindingObserver {
     return result;
   }
   Future<Map<String,dynamic>> assistantMonitor() => _api('/v1/assistant/monitor');
-  Future<void> setAssistantMonitor(bool enabled) async {
-    await _api('/v1/assistant/monitor',method:'POST',body:{'failureAlerts':enabled});
+  Future<void> setAssistantMonitor(bool enabled,{bool? healthAlerts}) async {
+    await _api('/v1/assistant/monitor',method:'POST',body:{'failureAlerts':enabled,if(healthAlerts!=null)'healthAlerts':healthAlerts});
   }
   Future<List<Map<String,dynamic>>> assistantPlans() async {
     if(!connected||me['role']!='owner')return [];

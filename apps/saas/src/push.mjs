@@ -72,7 +72,9 @@ export async function notifyTenant(pool,tenantId,config,{send=webpush.sendNotifi
   let sent=0;
   // Never include prompts, filenames, tokens, tenant IDs or tool arguments on
   // a phone lock screen. Owner must authenticate to review exact permissions.
-  const payload=JSON.stringify(kind==="run_failed"
+  const payload=JSON.stringify(kind==="workspace_attention"
+    ?{type:"workspace_attention",title:"O-AGENT workspace needs attention",body:"Open your private command center to review worker health or interrupted runs",url:"/?view=runs"}
+    :kind==="run_failed"
     ?{type:"run_failed",title:"O-AGENT task needs attention",
       body:"Open your private command center to inspect a failed run",url:"/?view=runs"}
     :{type:"approval",title:"O-AGENT approval needed",

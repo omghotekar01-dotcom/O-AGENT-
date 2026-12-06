@@ -14,6 +14,7 @@ import {listProviderSessions,providerSessionHistory} from "../src/provider-sessi
 import {saveConversationLink,listConversationLinks,removeConversationLink} from "../src/conversation-links.mjs";
 import {saveAssistantMemory,listAssistantMemory,removeAssistantMemory} from "../src/assistant-memory.mjs";
 import {assistantMonitor,setAssistantMonitor,createAssistantPlan,listAssistantPlans} from "../src/assistant-orchestration.mjs";
+import {checkWorkspaceHealth} from "../src/assistant-health.mjs";
 
 test("PostgreSQL enforces tenant isolation, signed device enrollment and one-time approvals",
   {timeout:45000,skip:!process.env.OAGENT_TEST_DATABASE_URL},async()=>{
@@ -24,7 +25,7 @@ test("PostgreSQL enforces tenant isolation, signed device enrollment and one-tim
       const versions=await admin.query(
         "SELECT name,length(checksum) AS length FROM schema_migrations ORDER BY name");
       assert.deepEqual(versions.rows.map(x=>x.name),
-        ["001_init.sql","002_legacy_upgrade.sql","003_team_workspaces.sql","004_codex_sessions.sql","005_codex_health.sql","006_conversation_links.sql","007_assistant_memory.sql","008_assistant_monitor.sql","009_assistant_plans.sql"]);
+        ["001_init.sql","002_legacy_upgrade.sql","003_team_workspaces.sql","004_codex_sessions.sql","005_codex_health.sql","006_conversation_links.sql","007_assistant_memory.sql","008_assistant_monitor.sql","009_assistant_plans.sql","010_assistant_health.sql"]);
       assert.ok(versions.rows.every(x=>x.length===64));
       await admin.query("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='oagent_test_runtime') THEN CREATE ROLE oagent_test_runtime LOGIN PASSWORD 'temporary-testing-password' NOSUPERUSER NOBYPASSRLS; END IF; END $$");
       await admin.query("GRANT USAGE ON SCHEMA public TO oagent_test_runtime");
@@ -271,6 +272,16 @@ test("PostgreSQL enforces tenant isolation, signed device enrollment and one-tim
         await withTenant(pool,tenantA,c=>c.query(
           "UPDATE runs SET lease_expires_at=now()-interval '1 minute' WHERE id=$1",
           [interrupted.runId]));
+        assert.equal((await withTenant(pool,tenantA,(c,t)=>checkWorkspaceHealth(c,t))).enabled,false);
+        await withIdentity(pool,owner,(c,t)=>setAssistantMonitor(c,t,owner,{failureAlerts:true,healthAlerts:true}));
+        await withTenant(pool,tenantA,c=>c.query("UPDATE devices SET last_seen_at=now()-interval '3 minutes' WHERE id=$1",[device.deviceId]));
+        const health=await withTenant(pool,tenantA,(c,t)=>checkWorkspaceHealth(c,t));
+        assert.deepEqual(health,{enabled:true,notify:true,offlineWorkers:1,interruptedRuns:1});
+        assert.equal((await withTenant(pool,tenantA,(c,t)=>checkWorkspaceHealth(c,t))).notify,false);
+        assert.equal((await withTenant(pool,tenantB,(c,t)=>checkWorkspaceHealth(c,t))).enabled,false);
+        assert.equal((await withIdentity(pool,owner,assistantMonitor)).interruptedRuns,1);
+        assert.equal((await withIdentity(pool,owner,c=>runDetail(c,interrupted.runId))).status,"needs_recovery");
+        await withTenant(pool,tenantA,c=>heartbeat(c,device.deviceId));
         const halted=await withTenant(pool,tenantA,(c,t)=>
           claimRun(c,t,device.deviceId));
         assert.equal(halted.reason,"needs_recovery");
