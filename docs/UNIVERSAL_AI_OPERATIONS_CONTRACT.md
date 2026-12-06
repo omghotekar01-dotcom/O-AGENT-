@@ -51,3 +51,6 @@ Owner requested a new APK on 2026-12-05. This is an installable CI debug candida
 
 ## Durable reviewed plans
 Migration 009 stores owner-scoped plan envelopes (FORCE RLS, tenant and issuer/subject) linked to actual run IDs. Exact replay returns the existing plan instead of creating new approvals, and changed requests with the same key fail. Mobile saved plans restore real run details without replaying work. Export/account deletion includes plan metadata. This is durable human-reviewed multi-agent execution, not autonomous dependency planning. No mobile release requested.
+
+## Model-proposed multi-agent plans
+Native assistant can request a genuine approved local Ollama planning turn using a bounded numbered catalog of enrolled destinations. It validates strict JSON, rejects invalid/duplicate slots and additional fields, permits owner edits, revalidates exact destinations, and submits a durable plan with an immutable key derived from the planning run. Each execution step retains independent approval. This is model-assisted orchestration, not an unattended autonomous dependency scheduler. Draft catalog lives in the current assistant view; persisted plans restore through the durable plan directory. Requires an installed functioning local model and real compatible workers. No release requested.

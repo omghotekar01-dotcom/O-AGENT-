@@ -6,6 +6,7 @@ import 'assistant_memory.dart';
 import 'package:file_picker/file_picker.dart';
 import 'dart:typed_data';
 import '../core/assistant_attachment.dart';
+import '../core/assistant_planner.dart';
 import '../core/pilot_native.dart';
 
 class AssistantTarget {
@@ -68,10 +69,11 @@ class FloatingAiAssistant extends StatefulWidget {
 }
 
 class AssistantMessage {
-  AssistantMessage(this.text,{this.runId,this.target,this.user=false});
+  AssistantMessage(this.text,{this.runId,this.target,this.user=false,this.planCatalog});
   final String text;
   final String? runId,target;
   final bool user;
+  final List<AssistantTarget>? planCatalog;
   Map<String,dynamic>? detail;
   String? error;
 }
@@ -159,6 +161,112 @@ class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
       await c.setAssistantMonitor(value);
       if(mounted&&scoped)add(AssistantMessage(value?'Failed-run monitoring enabled. Browser subscription and delivery are separate.':'Failed-run monitoring disabled.'));
     }catch(e){if(mounted&&scoped)setState(()=>error=pilotFriendlyError(e));}
+  }
+  Future<void> suggestPlan()async{
+    if(sending||!scoped||c.me['role']!='owner')return;
+    if(attachment!=null||selectedMemory.isNotEmpty){
+      setState(()=>error='Remove attachments and memory selections before requesting a separate planning proposal.');return;
+    }
+    final goal=draft.text.trim();
+    final all=assistantTargets(c);
+    final locals=all.where((t)=>t.kind=='local_ai_turn').toList();
+    final catalog=all.where((t)=>t.kind!='workspace_inventory').take(12).toList();
+    if(locals.isEmpty||catalog.length<2){
+      setState(()=>error='Start local Ollama and at least two compatible task destinations to use AI planning.');return;
+    }
+    final chosen=locals.length==1?locals.single:all.where((t)=>t.id==targetId&&t.kind=='local_ai_turn').firstOrNull;
+    if(chosen==null){
+      setState(()=>error='Select the local AI worker to generate your plan.');return;
+    }
+    try{
+      final prompt=assistantPlanningPrompt(goal,catalog.map((t)=>t.label).toList());
+      final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+        title:const Text('Generate a plan with local AI?'),
+        content:SingleChildScrollView(child:Text('This only requests a text proposal from '+chosen.label+
+          '. No other agent runs automatically.\\n\\n'+prompt)),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
+          FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Request proposal'))]));
+      if(yes!=true||!mounted||!scoped)return;
+      final fresh=assistantTargets(c).where((t)=>t.id==chosen.id).firstOrNull;
+      if(fresh==null||fresh.device['workspace_root']!=chosen.device['workspace_root']){
+        throw const PilotFailure('Planning worker changed. Review again.');
+      }
+      setState(()=>sending=true);
+      final run=await c.requestTurn(device:fresh.device,kind:'local_ai_turn',
+        mode:'read_only',prompt:prompt);
+      if(!mounted||!scoped)return;
+      final id=run['runId'];
+      if(id is! String)throw const PilotFailure('Server did not return a planning run ID.');
+      add(AssistantMessage(goal,user:true));
+      draft.clear();
+      add(AssistantMessage('Local AI planning request',runId:id,target:'O-AGENT planner',planCatalog:catalog));
+      await _poll();
+    }catch(e){if(mounted&&scoped)setState(()=>error=pilotFriendlyError(e));}
+    finally{if(mounted)setState(()=>sending=false);}
+  }
+  Future<void> reviewProposal(AssistantMessage message)async{
+    if(sending||!scoped||c.me['role']!='owner'||message.planCatalog==null)return;
+    final result=message.detail?['result'];
+    if(message.detail?['status']!='completed'||result is! Map||result['response'] is! String||result['truncated']==true){
+      setState(()=>error='A complete, untruncated model response is required.');return;
+    }
+    try{
+      final catalog=message.planCatalog!;
+      final proposed=parseAssistantProposal(result['response'] as String,catalog.length);
+      final controllers=[for(final p in proposed)TextEditingController(text:p.prompt)];
+      List<String>? prompts;
+      try{
+        prompts=await showDialog<List<String>>(context:context,builder:(ctx)=>AlertDialog(
+          title:const Text('Review proposed agent tasks'),
+          content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+            const Text('These are model-generated suggestions. Edit the tasks if necessary. Each gets its own approval and runs independently.'),
+            for(var i=0;i<proposed.length;i++)...[
+              const SizedBox(height:12),
+              Text(catalog[proposed[i].slot-1].label,style:const TextStyle(fontWeight:FontWeight.bold)),
+              Text((catalog[proposed[i].slot-1].session?['cwd']??
+                catalog[proposed[i].slot-1].device['workspace_root']??'').toString()),
+              TextField(controller:controllers[i],maxLength:650,minLines:2,maxLines:5),
+            ],
+          ])),
+          actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
+            FilledButton(onPressed:()=>Navigator.pop(ctx,controllers.map((t)=>t.text.trim()).toList()),
+              child:const Text('Request individual approvals'))]));
+      }finally{for(final controller in controllers){controller.dispose();}}
+      if(prompts==null||!mounted||!scoped)return;
+      if(prompts.any((p)=>p.isEmpty||p.length>650))throw const FormatException('Each task must contain reviewed text.');
+      final current=assistantTargets(c);
+      final steps=<Map<String,dynamic>>[];
+      for(var i=0;i<proposed.length;i++){
+        final old=catalog[proposed[i].slot-1];
+        final fresh=current.where((t)=>t.id==old.id).firstOrNull;
+        if(fresh==null||fresh.label!=old.label||fresh.session?['cwd']!=old.session?['cwd']||
+          fresh.device['workspace_root']!=old.device['workspace_root']){
+          throw const PilotFailure('An agent or project changed. Generate a fresh proposal.');
+        }
+        steps.add({'deviceId':fresh.device['id'],'kind':fresh.kind,'mode':'read_only',
+          'cwd':fresh.session?['cwd']??fresh.device['workspace_root'],'prompt':prompts[i],
+          if(fresh.session!=null)'sessionId':fresh.session!['sessionId']});
+      }
+      setState(()=>sending=true);
+      // One immutable submission identity per real planning run. Retrying the
+      // same proposal restores the prior durable plan rather than duplicating it.
+      final planId='proposal_'+message.runId!;
+      final response=await c.requestAssistantPlan(steps,requestId:planId);
+      if(!mounted||!scoped)return;
+      final runs=response['runs'];
+      if(runs is List){
+        for(var i=0;i<runs.length&&i<proposed.length;i++){
+          final run=runs[i];
+          if(run is Map&&run['runId'] is String&&!messages.any((m)=>m.runId==run['runId'])){
+            add(AssistantMessage('Reviewed plan step recorded.',runId:run['runId'] as String,
+              target:catalog[proposed[i].slot-1].label));
+          }
+        }
+      }
+      add(AssistantMessage('Plan saved. Open the approval inbox to authorize each exact task.'));
+      await _poll();
+    }catch(e){if(mounted&&scoped)setState(()=>error=pilotFriendlyError(e));}
+    finally{if(mounted)setState(()=>sending=false);}
   }
   Future<void> plan()async{
     if(sending||!scoped||draft.text.trim().isEmpty||selectedMemory.isNotEmpty||attachment!=null)return;
@@ -361,6 +469,7 @@ class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
           if(m.error!=null)Text(m.error!,style:const TextStyle(color:Colors.red)),
           if(m.runId!=null)Wrap(spacing:6,children:[
             TextButton(onPressed:()=>widget.onRun(context,m.runId!),child:const Text('Run details')),
+            if(state=='completed'&&m.planCatalog!=null)TextButton(onPressed:sending?null:()=>reviewProposal(m),child:const Text('Review AI-proposed plan')),
             if(state=='completed')TextButton(onPressed:sending?null:()=>setState((){
               final output=assistantRunText(m.detail);
               attachment=output.length>2000?output.substring(0,2000):output;
@@ -429,7 +538,8 @@ class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
               FilterChip(label:const Text('Context'),selected:includeStatus,
                 onSelected:sending?null:(v)=>setState(()=>includeStatus=v)),
               const Spacer(),
-              if(c.me['role']=='owner')IconButton(tooltip:'Create multi-agent plan',onPressed:sending?null:plan,icon:const Icon(Icons.hub_outlined)),
+              if(c.me['role']=='owner')IconButton(tooltip:'Ask local AI to plan',onPressed:sending?null:suggestPlan,icon:const Icon(Icons.auto_awesome)),
+              if(c.me['role']=='owner')IconButton(tooltip:'Create multi-agent plan manually',onPressed:sending?null:plan,icon:const Icon(Icons.hub_outlined)),
               FilledButton(onPressed:sending?null:send,child:sending?
                 const SizedBox(width:18,height:18,child:CircularProgressIndicator(strokeWidth:2)):
                 const Icon(Icons.arrow_upward)),
