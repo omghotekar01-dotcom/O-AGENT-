@@ -16,7 +16,7 @@ import {tenantUsage} from "./billing.mjs";
 import {listProviderSessions,providerSessionHistory} from "./provider-sessions.mjs";
 import {sessionDirectory} from "./session-directory.mjs";
 import {listAssistantMemory,saveAssistantMemory,removeAssistantMemory} from "./assistant-memory.mjs";
-import {createAssistantPlan,assistantMonitor,setAssistantMonitor} from "./assistant-orchestration.mjs";
+import {createAssistantPlan,listAssistantPlans,assistantMonitor,setAssistantMonitor} from "./assistant-orchestration.mjs";
 import {listConversationLinks,saveConversationLink,removeConversationLink} from "./conversation-links.mjs";
 import {storeCodexSessions,listCodexSessions} from "./codex-sessions.mjs";
 import {listWorkspaces,listTeamMembers,createTeamInvite,redeemTeamInvite,removeTeamMember,renameWorkspace} from "./team.mjs";
@@ -346,6 +346,8 @@ export function makeSaasServer({config,pool,authenticate,now=()=>Date.now()}){
         assertJson(req);const data=objectJson(await bytes(req,1000));
         return reply(res,200,await asTenant((c,t)=>setAssistantMonitor(c,t,identity,data),"owner"));
       }
+      if(method==="GET"&&path==="/v1/assistant/plans")
+        return reply(res,200,{plans:await asTenant(listAssistantPlans,"owner")});
       if(method==="POST"&&path==="/v1/assistant/plan"){
         assertJson(req);const data=objectJson(await bytes(req,50000));
         let tenant;

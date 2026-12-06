@@ -209,6 +209,37 @@ class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
     }catch(e){if(mounted&&scoped)setState(()=>error=pilotFriendlyError(e));}
     finally{if(mounted)setState(()=>sending=false);}
   }
+  Future<void> restorePlan()async{
+    if(sending||!scoped)return;
+    try{
+      final plans=await c.assistantPlans();
+      if(!mounted||!scoped)return;
+      if(plans.isEmpty){add(AssistantMessage('No saved multi-agent plans yet.'));return;}
+      final picked=await showModalBottomSheet<Map<String,dynamic>>(context:context,showDragHandle:true,
+        builder:(ctx)=>SafeArea(child:ListView(children:[
+          const ListTile(title:Text('Saved multi-agent plans'),
+            subtitle:Text('Restore actual runs and approvals without starting them again.')),
+          for(final p in plans)ListTile(
+            title:Text('Plan · '+(p['status']?.toString()??'unknown')),
+            subtitle:Text([p['created_at'],(p['runs'] as List?)?.length??0,'steps'].join(' · ')),
+            onTap:()=>Navigator.pop(ctx,p)),
+        ])));
+      if(picked==null||!mounted||!scoped)return;
+      final runs=picked['runs'];
+      if(runs is! List)return;
+      add(AssistantMessage('Restored plan: '+(picked['status']?.toString()??'unknown')));
+      for(final run in runs){
+        if(!mounted||!scoped)return;
+        if(run is! Map||run['id'] is! String)continue;
+        final detail=await c.runDetail(run['id'] as String);
+        if(!mounted||!scoped)return;
+        final message=AssistantMessage('Restored plan step.',runId:run['id'] as String,
+          target:pilotCapabilityLabel(detail['kind']?.toString()??''));
+        message.detail=detail;
+        add(message);
+      }
+    }catch(e){if(mounted&&scoped)setState(()=>error=pilotFriendlyError(e));}
+  }
   Future<void> restoreRun()async{
     if(sending||!scoped)return;
     final recent=c.runs.take(30).toList();
@@ -348,7 +379,7 @@ class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
         orb(),const SizedBox(width:10),const Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,
           children:[Text('O-AGENT',style:TextStyle(fontWeight:FontWeight.w800)),
             Text('Private intelligence',style:TextStyle(fontSize:11))]))]),
-        actions:[IconButton(tooltip:'Restore recent run',onPressed:sending?null:restoreRun,icon:const Icon(Icons.history)),if(c.me['role']=='owner')IconButton(tooltip:'Background monitoring',onPressed:sending?null:monitor,icon:const Icon(Icons.notifications_active_outlined)),if(c.me['role']=='owner')IconButton(tooltip:'Personal memory',onPressed:sending?null:memory,icon:const Icon(Icons.psychology_outlined)),IconButton(tooltip:'Refresh workspace',onPressed:()async{await c.refresh();await _poll();},
+        actions:[if(c.me['role']=='owner')IconButton(tooltip:'Saved plans',onPressed:sending?null:restorePlan,icon:const Icon(Icons.account_tree_outlined)),IconButton(tooltip:'Restore recent run',onPressed:sending?null:restoreRun,icon:const Icon(Icons.history)),if(c.me['role']=='owner')IconButton(tooltip:'Background monitoring',onPressed:sending?null:monitor,icon:const Icon(Icons.notifications_active_outlined)),if(c.me['role']=='owner')IconButton(tooltip:'Personal memory',onPressed:sending?null:memory,icon:const Icon(Icons.psychology_outlined)),IconButton(tooltip:'Refresh workspace',onPressed:()async{await c.refresh();await _poll();},
           icon:const Icon(Icons.refresh))]),
       body:!scoped?const Center(child:Text('Account or workspace changed. Reopen the assistant.')):
       SafeArea(child:Column(children:[
