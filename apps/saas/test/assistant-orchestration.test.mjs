@@ -16,7 +16,7 @@ test("all steps use separate deterministic request keys and never auto approve",
   let record;
   const db={query:async(sql,args)=>{
     if(sql.startsWith("SELECT id,plan_hash"))return {rows:record?[record]:[]};
-    if(sql.startsWith("INSERT INTO assistant_plans"))record={id:args[0],plan_hash:args[4],run_ids:args[5]};
+    if(sql.startsWith("INSERT INTO assistant_plans"))record={id:args[0],plan_hash:args[5],run_ids:args[6]};
     if(sql.startsWith("SELECT id,device_id,kind,mode"))return {rows:[{id:args[0],status:"waiting_for_approval"}]};
     return {rows:[]};
   }};

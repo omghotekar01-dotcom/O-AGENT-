@@ -13,7 +13,7 @@ import {exportOwnerData} from "../src/export.mjs";
 import {listProviderSessions,providerSessionHistory} from "../src/provider-sessions.mjs";
 import {saveConversationLink,listConversationLinks,removeConversationLink} from "../src/conversation-links.mjs";
 import {saveAssistantMemory,listAssistantMemory,removeAssistantMemory} from "../src/assistant-memory.mjs";
-import {assistantMonitor,setAssistantMonitor} from "../src/assistant-orchestration.mjs";
+import {assistantMonitor,setAssistantMonitor,createAssistantPlan,listAssistantPlans} from "../src/assistant-orchestration.mjs";
 
 test("PostgreSQL enforces tenant isolation, signed device enrollment and one-time approvals",
   {timeout:45000,skip:!process.env.OAGENT_TEST_DATABASE_URL},async()=>{
@@ -184,6 +184,22 @@ test("PostgreSQL enforces tenant isolation, signed device enrollment and one-tim
         assert.equal(sdkContinued.status,"waiting_for_approval");
         await withIdentity(pool,owner,(c,t)=>
           cancelRun(c,t,owner.subject,sdkContinued.runId));
+        // Real database round trip: a plan's immutable key is private and
+        // restoration must not dispatch new work or require a currently online worker.
+        const planRequest={requestId:randomUUID(),steps:[payload,{...payload,cwd:"/work/other"}]};
+        const plan=await withIdentity(pool,owner,(c,t)=>createAssistantPlan(c,t,owner,planRequest));
+        assert.equal(plan.runs.length,2);
+        assert.ok(plan.runs.every(r=>r.status==="waiting_for_approval"));
+        const planReplay=await withIdentity(pool,owner,(c,t)=>createAssistantPlan(c,t,owner,planRequest));
+        assert.equal(planReplay.planId,plan.planId);
+        assert.equal(planReplay.reused,true);
+        assert.deepEqual(planReplay.runs.map(r=>r.runId),plan.runs.map(r=>r.runId));
+        assert.equal((await withIdentity(pool,owner,listAssistantPlans))[0].status,"approval_required");
+        assert.deepEqual(await withIdentity(pool,stranger,listAssistantPlans),[]);
+        await assert.rejects(()=>withIdentity(pool,owner,(c,t)=>createAssistantPlan(c,t,owner,
+          {...planRequest,steps:[{...payload,prompt:"Changed request"},planRequest.steps[1]]})),/changed steps/);
+        for(const step of plan.runs)await withIdentity(pool,owner,(c,t)=>cancelRun(c,t,owner.subject,step.runId));
+        assert.equal((await withIdentity(pool,owner,listAssistantPlans))[0].status,"cancelled");
         const bookmark={provider:"chatgpt",title:"Project discussion",project:"Test",url:"https://chatgpt.com/c/11111111-1111-4111-8111-111111111111"};
         const saved=await withIdentity(pool,owner,(c,t)=>saveConversationLink(c,t,owner.subject,bookmark));
         const duplicate=await withIdentity(pool,owner,(c,t)=>saveConversationLink(c,t,owner.subject,bookmark));
@@ -202,6 +218,7 @@ test("PostgreSQL enforces tenant isolation, signed device enrollment and one-tim
         assert.deepEqual(await withIdentity(pool,stranger,listAssistantMemory),[]);
         await assert.rejects(()=>withIdentity(pool,stranger,(c,t)=>removeAssistantMemory(c,t,stranger,memory.memory.id)),/not found/);
         const exported=await withIdentity(pool,owner,c=>exportOwnerData(c,owner));
+        assert.equal(exported.assistantPlans[0].id,plan.planId);
         assert.equal(exported.assistantMemory[0].note,"Use the approved project branch");
         await withIdentity(pool,owner,(c,t)=>removeAssistantMemory(c,t,owner,memory.memory.id));
         assert.deepEqual(await withIdentity(pool,owner,listAssistantMemory),[]);
