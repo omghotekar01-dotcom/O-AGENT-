@@ -76,18 +76,19 @@ function readJson(req, maxLength = 32768) {
     req.on("error", reject);
   });
 }
-function readBinary(req, maxBytes) {
+function readBinary(req, maxBytes, label="Screen frame") {
   return new Promise((resolveData, reject) => {
     const chunks = [];
     let size = 0;
     req.on("data", chunk => {
       size += chunk.length;
       if (size > maxBytes) {
-        reject(new DomainError(413, "Screen frame too large"));
+        reject(new DomainError(413, label+" too large"));
         req.destroy();
       } else chunks.push(chunk);
     });
     req.on("end", () => resolveData(Buffer.concat(chunks)));
+    req.on("aborted", () => reject(new DomainError(400,"Transfer interrupted")));
     req.on("error", reject);
   });
 }
@@ -152,8 +153,11 @@ const server = createServer(async (req, res) => {
       if (!owner) throw new DomainError(403, "Only the owner can view or share a screen");
       if (req.method === "GET" && path === "/api/screen/status")
         return send(res, 200, screenShare.status());
-      if (req.method === "POST" && path === "/api/screen/start")
-        return send(res, 201, screenShare.start(await readJson(req, 512)));
+      if (req.method === "POST" && path === "/api/screen/start") {
+        const started = screenShare.start(await readJson(req, 512));
+        remoteInput.stop(); // Never carry an input lease across capture sessions.
+        return send(res, 201, started);
+      }
       if (req.method === "POST" && path === "/api/screen/stop") {
         remoteInput.stop();
         return send(res, 200, screenShare.stop());
@@ -167,7 +171,10 @@ const server = createServer(async (req, res) => {
         const afterRaw = url.searchParams.get("after");
         const after = afterRaw != null && /^\d{1,12}$/.test(afterRaw)
           ? Number(afterRaw) : -1;
-        const image = screenShare.frameSince(after);
+        const captureId = url.searchParams.get("captureId");
+        if (captureId != null && !/^[a-f0-9]{32}$/.test(captureId))
+          throw new DomainError(400, "Invalid capture identifier");
+        const image = screenShare.frameSince(after, captureId);
         if (image == null) {
           res.writeHead(204, { "cache-control": "no-store",
             "x-content-type-options": "nosniff" });
@@ -179,6 +186,7 @@ const server = createServer(async (req, res) => {
           "cache-control": "no-store",
           "x-content-type-options": "nosniff",
           "x-oagent-frame-sequence": String(image.sequence),
+          "x-oagent-capture-id": image.captureId,
         });
         res.end(image.bytes);
         return;
@@ -438,8 +446,11 @@ const server = createServer(async (req, res) => {
         return send(res, 200, remoteInput.action(await readJson(req, 2048)));
       if (req.method === "POST" && path === "/api/input/image") {
         const mime = String(req.headers["content-type"] || "").split(";")[0].toLowerCase();
-        const bytes = await readBinary(req, RemoteInput.maxImageBytes);
-        return send(res, 200, remoteInput.image(bytes, mime));
+        const size=Number(req.headers["content-length"]);
+        if(Number.isFinite(size)&&size>RemoteInput.maxImageBytes)
+          throw new DomainError(413,"Image exceeds 25 MB");
+        return send(res,200,await remoteInput.receiveImage(
+          ()=>readBinary(req,RemoteInput.maxImageBytes,"Image"),mime));
       }
       if (req.method === "POST" && path === "/api/input/stop")
         return send(res, 200, remoteInput.stop());
@@ -454,6 +465,13 @@ const server = createServer(async (req, res) => {
         return send(res, 200, remoteInput.prepare(id, {
           trusted: body.trusted === true,
         }));
+      if (req.method === "POST" && path === "/api/workers/remote-input/image") {
+        const image=remoteInput.takeImage(id,body.actionId);
+        res.writeHead(200,{"content-type":"application/octet-stream",
+          "content-length":String(image.bytes.length),"cache-control":"no-store",
+          "x-content-type-options":"nosniff"});
+        return res.end(image.bytes);
+      }
       if (req.method === "POST" && path === "/api/workers/remote-input/next")
         return send(res, 200, remoteInput.next(id, body.lastAck));
       if (req.method === "POST" && path === "/api/workers/remote-input/stop")

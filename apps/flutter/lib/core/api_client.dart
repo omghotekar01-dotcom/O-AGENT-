@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'models.dart';
+import '../ui/remote_image_format.dart' show remoteImageMaxBytes;
 
 class ApiException implements Exception {
   const ApiException(this.message, [this.statusCode]);
@@ -16,9 +18,10 @@ class ApiException implements Exception {
 /// A new JPEG frame. A 204 response means the already displayed frame is
 /// still the newest one; the caller need not re-decode it.
 class ScreenFrameUpdate {
-  const ScreenFrameUpdate(this.bytes, this.sequence);
+  const ScreenFrameUpdate(this.bytes, this.sequence, {this.captureId});
   final Uint8List bytes;
   final int sequence;
+  final String? captureId;
 }
 
 /// The development API uses a bearer token. Never write it into logs,
@@ -37,6 +40,8 @@ class AgentApi {
   final Uri endpoint;
   final String _token;
   final HttpClient _http;
+  HttpClient? _screenHttp;
+  bool _closed = false;
 
   static Uri validateEndpoint(String raw) {
     final uri = Uri.tryParse(raw.trim());
@@ -54,7 +59,12 @@ class AgentApi {
     return uri;
   }
 
-  void close() => _http.close(force: true);
+  void close() {
+    _closed = true;
+    _screenHttp?.close(force: true);
+    _screenHttp = null;
+    _http.close(force: true);
+  }
 
   Future<Map<String, dynamic>> _request(
     String path, {
@@ -192,38 +202,71 @@ class AgentApi {
   Future<Map<String, dynamic>> stopScreenShare() =>
     _request('/api/screen/stop', method: 'POST');
 
-  Future<Uint8List?> screenFrame() async =>
-    (await screenFrameUpdate())?.bytes;
+  Future<Uint8List?> screenFrame() async {
+    try { return (await screenFrameUpdate())?.bytes; }
+    on ApiException catch (e) { if (e.statusCode == 404) return null; rethrow; }
+  }
 
   /// Efficient incremental frame polling. Returns null on HTTP 204 when the
   /// newest frame is unchanged, or 404 when sharing has stopped. Never stores
   /// screenshot data on disk.
-  Future<ScreenFrameUpdate?> screenFrameUpdate({int after = -1}) async {
-    final resource = after >= 0
-      ? '/api/screen/frame?after=$after' : '/api/screen/frame';
-    final request = await _http.getUrl(endpoint.resolve(resource))
-      .timeout(const Duration(seconds: 8));
-    request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_token');
-    request.headers.set(HttpHeaders.acceptHeader, 'image/jpeg');
-    final response = await request.close().timeout(const Duration(seconds: 8));
-    if (response.statusCode == 404 || response.statusCode == 204) {
-      await response.drain<void>();
-      return null;
-    }
-    if (response.statusCode != 200 ||
-        response.headers.contentType?.mimeType != 'image/jpeg') {
-      await response.drain<void>();
-      throw ApiException('Screen preview not available', response.statusCode);
-    }
-    final sequence = int.tryParse(response.headers.value('x-oagent-frame-sequence') ?? '') ?? -1;
-    final chunks = BytesBuilder(copy: false);
-    await for (final bytes in response) {
-      chunks.add(bytes);
-      if (chunks.length > 240000) {
-        throw const ApiException('Invalid oversized screen frame');
+  Future<ScreenFrameUpdate?> screenFrameUpdate({int after = -1, String? captureId}) async {
+    if (_closed) throw const ApiException('Remote gateway is disconnected');
+    final parameters = <String,String>{
+      if (after >= 0) 'after': after.toString(),
+      if (captureId != null) 'captureId': captureId,
+    };
+    final url = endpoint.resolve('/api/screen/frame').replace(
+      queryParameters: parameters.isEmpty ? null : parameters);
+    // Separate reusable transport: a timed-out frame cannot poison commands
+    // or leave the viewer's polling lock held forever.
+    final client = _screenHttp ??= HttpClient()
+      ..connectionTimeout = const Duration(seconds: 6);
+    Future<ScreenFrameUpdate?> read() async {
+      final request = await client.getUrl(url);
+      request.followRedirects = false;
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_token');
+      request.headers.set(HttpHeaders.acceptHeader, 'image/jpeg');
+      final response = await request.close();
+      if (response.statusCode == 404) {
+        await response.drain<void>();
+        throw const ApiException('No fresh screen frame available', 404);
       }
+      if (response.statusCode == 204) {
+        await response.drain<void>();
+        return null;
+      }
+      if (response.statusCode != 200 ||
+          response.headers.contentType?.mimeType != 'image/jpeg') {
+        throw ApiException('Screen preview not available', response.statusCode);
+      }
+      final sequence = int.tryParse(response.headers.value('x-oagent-frame-sequence') ?? '') ?? -1;
+      if (sequence < 1) throw const ApiException('Invalid frame sequence');
+      final chunks = BytesBuilder(copy: false);
+      await for (final bytes in response) {
+        chunks.add(bytes);
+        if (chunks.length > 240000) {
+          throw const ApiException('Invalid oversized screen frame');
+        }
+      }
+      final jpeg = chunks.takeBytes();
+      if (jpeg.length < 60 || jpeg[0] != 255 || jpeg[1] != 216 ||
+          jpeg[jpeg.length - 2] != 255 || jpeg.last != 217) {
+        throw const ApiException('Incomplete or invalid screen frame');
+      }
+      return ScreenFrameUpdate(jpeg, sequence,
+        captureId: response.headers.value('x-oagent-capture-id'));
     }
-    return ScreenFrameUpdate(chunks.takeBytes(), sequence);
+    try {
+      return await read().timeout(const Duration(seconds: 8));
+    } catch (e) {
+      client.close(force: true);
+      if (identical(_screenHttp, client)) _screenHttp = null;
+      if (e is TimeoutException) {
+        throw const ApiException('Screen download timed out. Retrying connection.');
+      }
+      rethrow;
+    }
   }
 
   /// Remote pointer/keyboard only after a user starts the visible Windows
@@ -241,21 +284,33 @@ class AgentApi {
     _request('/api/input/action', method: 'POST', body: action);
 
   /// Sends a user-selected image to the visible Windows helper to paste into
-  /// the currently focused app. Ephemeral, max 1.5 MB, not stored as a task.
+  /// the currently focused app. Ephemeral, max 25 MB, not stored as a task.
   Future<Map<String, dynamic>> pasteImageOnLaptop(
-      Uint8List bytes, String mimeType) async {
-    if (bytes.isEmpty || bytes.length > 1500000 ||
+      Uint8List bytes, String mimeType, {void Function(int, int)? onProgress}) async {
+    if (bytes.isEmpty || bytes.length > remoteImageMaxBytes ||
         !const ['image/png', 'image/jpeg'].contains(mimeType)) {
-      throw const ApiException('Choose a PNG/JPEG image under 1.5 MB');
+      throw const ApiException('Choose a PNG/JPEG image of 25 MB or less');
     }
+    HttpClientRequest? pending;
     try {
       final request = await _http.postUrl(endpoint.resolve('/api/input/image'))
         .timeout(const Duration(seconds: 15));
       request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_token');
+      pending = request;
       request.headers.set(HttpHeaders.contentTypeHeader, mimeType);
-      request.add(bytes);
+      request.contentLength = bytes.length;
+      final clock = Stopwatch()..start();
+      for (var offset = 0; offset < bytes.length;) {
+        final end = min(offset + 262144, bytes.length);
+        request.add(Uint8List.sublistView(bytes, offset, end));
+        final remaining = const Duration(seconds: 120) - clock.elapsed;
+        if (remaining <= Duration.zero) throw const ApiException('Image upload timed out. Check whether it pasted before retrying.');
+        await request.flush().timeout(remaining);
+        offset = end;
+        onProgress?.call(offset, bytes.length);
+      }
       final response = await request.close()
-        .timeout(const Duration(seconds: 30));
+        .timeout(const Duration(seconds: 120));
       final text = await utf8.decoder.bind(response).join()
         .timeout(const Duration(seconds: 30));
       final payload = Map<String, dynamic>.from(jsonDecode(text) as Map);
@@ -270,7 +325,7 @@ class AgentApi {
       throw const ApiException('Secure connection verification failed.');
     } on FormatException {
       throw const ApiException('Unexpected image-paste response.');
-    }
+    } finally { pending?.abort(); }
   }
   Future<Map<String, dynamic>> stopRemoteInput() =>
     _request('/api/input/stop', method: 'POST');

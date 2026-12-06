@@ -19,7 +19,8 @@ export async function discoverNativeSessions({
   root, env = process.env, importSdk = specifier => import(specifier),
   realpathImpl = realpath,
 } = {}) {
-  const enrolledRoot = resolve(await realpathImpl(resolve(root || process.cwd()))).toLowerCase();
+  const normalize = path => process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path);
+  const enrolledRoot = normalize(await realpathImpl(resolve(root || process.cwd())));
   const sessions = [], states = {}, seen = new Set();
   async function append(kind, entries, getCwd) {
     for (const item of Array.isArray(entries) ? entries.slice(0, 120) : []) {
@@ -31,7 +32,8 @@ export async function discoverNativeSessions({
       let cwd;
       try { cwd = resolve(await realpathImpl(resolve(requested))); }
       catch { continue; }
-      const normalized = cwd.toLowerCase();
+      if (item?.isRemote === true) continue;
+      const normalized = normalize(cwd);
       if (normalized !== enrolledRoot &&
           !normalized.startsWith(enrolledRoot + sep.toLowerCase())) continue;
       const key = kind + "|" + sessionId;
@@ -50,7 +52,7 @@ export async function discoverNativeSessions({
     try {
       const sdk = await importSdk("@anthropic-ai/claude-agent-sdk");
       if (typeof sdk.listSessions !== "function") throw Error("Unsupported SDK");
-      await append("claude_agent_turn", await sdk.listSessions({limit: 120}), x => x?.cwd);
+      await append("claude_agent_turn", await sdk.listSessions({dir: root, limit: 120}), x => x?.cwd);
       states.claude_agent_turn = "metadata_available";
     } catch { states.claude_agent_turn = "sdk_unavailable"; }
   }
