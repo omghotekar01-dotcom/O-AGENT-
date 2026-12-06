@@ -7,6 +7,8 @@ import 'package:file_picker/file_picker.dart';
 import 'dart:typed_data';
 import '../core/assistant_attachment.dart';
 import '../core/assistant_planner.dart';
+import '../core/assistant_pdf.dart';
+import 'assistant_pdf_review.dart';
 import '../core/pilot_native.dart';
 
 class AssistantTarget {
@@ -105,7 +107,7 @@ class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
   final messages=<AssistantMessage>[];
   String? targetId,error,attachmentName,attachment;
   List<String> selectedMemory=[];
-  bool sending=false,includeStatus=false,loading=false;
+  bool sending=false,includeStatus=false,loading=false,attaching=false;
   Timer? timer;
   late final String scope;
   NativePilotController get c=>widget.pilot;
@@ -163,7 +165,7 @@ class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
     }catch(e){if(mounted&&scoped)setState(()=>error=pilotFriendlyError(e));}
   }
   Future<void> suggestPlan()async{
-    if(sending||!scoped||c.me['role']!='owner')return;
+    if(sending||attaching||!scoped||c.me['role']!='owner')return;
     if(attachment!=null||selectedMemory.isNotEmpty){
       setState(()=>error='Remove attachments and memory selections before requesting a separate planning proposal.');return;
     }
@@ -269,7 +271,7 @@ class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
     finally{if(mounted)setState(()=>sending=false);}
   }
   Future<void> plan()async{
-    if(sending||!scoped||draft.text.trim().isEmpty||selectedMemory.isNotEmpty||attachment!=null)return;
+    if(sending||attaching||!scoped||draft.text.trim().isEmpty||selectedMemory.isNotEmpty||attachment!=null)return;
     final available=assistantTargets(c).where((t)=>t.kind!='workspace_inventory').toList();
     if(available.length<2){setState(()=>error='A multi-agent plan needs two distinct online destinations.');return;}
     final chosen=<String>{};
@@ -377,19 +379,35 @@ class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
     if(mounted&&scoped&&notes!=null)setState(()=>selectedMemory=notes);
   }
   Future<void> attach()async{
-    if(sending||!scoped)return;
+    if(sending||attaching||!scoped)return;
+    setState(()=>attaching=true);
     try{
       final file=await FilePicker.pickFile(type:FileType.custom,
-        allowedExtensions:['txt','md','csv','json','log','dart','js','py']);
+        allowedExtensions:['txt','md','csv','json','log','dart','js','py','pdf']);
       if(file==null||!mounted||!scoped)return;
+      final pdf=file.name.toLowerCase().endsWith('.pdf');
       final length=file.lengthSync()??await file.length();
-      if(length==null||length>12000)throw const FormatException('Choose a UTF-8 excerpt up to 12 KB.');
-      final content=assistantAttachmentText(Uint8List.fromList(await file.readAsBytes()));
-      if(mounted&&scoped)setState((){attachment=content;attachmentName=file.name;error=null;});
-    }catch(e){if(mounted&&scoped)setState(()=>error=e is FormatException?e.message:'Could not read the selected text attachment.');}
+      final limit=pdf?assistantPdfMaxBytes:12000;
+      if(length==null||length<1||length>limit)throw FormatException(
+        pdf?'Choose a PDF up to 10 MiB.':'Choose a UTF-8 excerpt up to 12 KB.');
+      final bytes=Uint8List.fromList(await file.readAsBytes());
+      if(!mounted||!scoped)return;
+      if(bytes.isEmpty||bytes.length>limit)throw const FormatException('File exceeds the supported size.');
+      final String? content;
+      if(pdf){
+        content=await Navigator.push<String>(context,MaterialPageRoute(
+          builder:(_)=>AssistantPdfReview(bytes:bytes,name:file.name)));
+      }else{
+        content=assistantAttachmentText(bytes);
+      }
+      if(mounted&&scoped&&content!=null)setState((){
+        attachment=content;attachmentName=pdf?'PDF excerpt: '+file.name:file.name;error=null;
+      });
+    }catch(e){if(mounted&&scoped)setState(()=>error=e is FormatException?e.message:'Could not read the selected attachment.');}
+    finally{if(mounted)setState(()=>attaching=false);}
   }
   Future<void> send()async{
-    if(sending||!scoped)return;
+    if(sending||attaching||!scoped)return;
     final text=draft.text.trim();
     if(text.isEmpty)return;
     final targets=assistantTargets(c);
@@ -533,7 +551,7 @@ class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
             TextField(controller:draft,enabled:!sending,maxLength:4000,minLines:1,maxLines:4,
               decoration:const InputDecoration(hintText:'Message O-AGENT…',border:InputBorder.none,counterText:'')),
             Row(children:[
-              IconButton(tooltip:'Attach text excerpt',onPressed:sending?null:attach,icon:const Icon(Icons.attach_file)),
+              IconButton(tooltip:'Attach text or PDF excerpt',onPressed:sending||attaching?null:attach,icon:const Icon(Icons.attach_file)),
               IconButton(tooltip:'Dictate message',onPressed:sending?null:voice,icon:const Icon(Icons.mic_none)),
               FilterChip(label:const Text('Context'),selected:includeStatus,
                 onSelected:sending?null:(v)=>setState(()=>includeStatus=v)),
