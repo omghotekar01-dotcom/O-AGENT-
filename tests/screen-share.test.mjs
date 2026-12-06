@@ -100,3 +100,15 @@ test("long sharing can be explicitly stopped before expiry",()=>{
   assert.throws(()=>share.frame(),/No fresh/);
   assert.throws(()=>share.publish(started.captureToken,frame),/No active/);
 });
+
+test("a new capture cannot reuse an old viewer's equal sequence",()=>{
+  let now=100000;
+  const share=new ScreenShare({now:()=>now});
+  const first=share.start();share.publish(first.captureToken,frame);
+  share.stop();now+=1000;
+  const second=share.start();share.publish(second.captureToken,frame);
+  assert.notEqual(first.captureId,second.captureId);
+  assert.notEqual(second.captureId,second.captureToken);
+  assert.equal(share.frameSince(1,second.captureId),null);
+  assert.equal(share.frameSince(1,first.captureId).captureId,second.captureId);
+});

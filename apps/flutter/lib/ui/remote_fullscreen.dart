@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import '../core/controller.dart';
 import '../core/api_client.dart';
+import '../core/screen_recovery.dart';
 import 'remote_voice_draft.dart';
 import 'remote_image_format.dart';
 
@@ -41,7 +42,9 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
   final List<Map<String, dynamic>> _actions = [];
 
   bool get _paired => _input?['paired'] == true;
-  bool get _fresh => _sharing?['fresh'] == true;
+  bool get _fresh => _sharing?['fresh'] == true && _frame != null;
+  bool get _foreground => ![AppLifecycleState.paused,AppLifecycleState.hidden,
+    AppLifecycleState.detached].contains(WidgetsBinding.instance.lifecycleState);
   @override
   void initState() {
     super.initState();
@@ -57,6 +60,9 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
         state == AppLifecycleState.hidden) {
       _foregroundEpoch++;
       if (_control && _paired) unawaited(_stop());
+      if (mounted) setState(() { _frame = null; _sharing = null; _frameSequence = -1; _actions.clear(); _control = false; });
+    } else if (state == AppLifecycleState.resumed) {
+      unawaited(_refresh(force: true));
     }
   }
 
@@ -79,22 +85,31 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
   }
 
   Future<void> _refresh({bool force = false}) async {
-    if (!mounted || _loading) return;
+    if (!mounted || _loading || !_foreground) return;
     final api = widget.controller.client;
     if (api == null) return;
     _loading = true;
+    final epoch = _foregroundEpoch;
     try {
       // Refresh metadata every ~2 seconds; request only JPEGs with a newer
       // sequence in between. This avoids three full HTTP round-trips and
       // repeated decoding for every preview tick.
       final metadata = force || _sharing == null || (_pollCount++ % 4 == 0);
       final sharing = metadata ? await api.screenStatus() : _sharing!;
+      final changed = screenSessionChanged(_sharing, sharing);
       final input = metadata ? await api.remoteInputStatus() : _input;
       final picture = sharing['fresh'] == true
-        ? await api.screenFrameUpdate(after: _frameSequence) : null;
-      if (!mounted || widget.controller.client != api) return;
+        ? await api.screenFrameUpdate(after: changed ? -1 : _frameSequence,
+            captureId: sharing['captureId']?.toString()) : null;
+      if (!mounted || widget.controller.client != api || epoch != _foregroundEpoch || !_foreground) return;
+      if (picture?.captureId != null && sharing['captureId'] != null &&
+          picture!.captureId != sharing['captureId']) {
+        setState(() { _sharing = null; _frame = null; _frameSequence = -1; _control = false; _actions.clear(); });
+        return;
+      }
       setState(() {
         _sharing = sharing;
+        if (changed) { _frame = null; _frameSequence = -1; _control = false; _actions.clear(); }
         if (input != null) _input = input;
         if (picture != null) {
           _frame = picture.bytes;
@@ -110,7 +125,9 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
         _error = null;
       });
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted && widget.controller.client == api && epoch == _foregroundEpoch) {
+        setState(() { _error = e.toString(); _sharing = null; _frame = null; _frameSequence = -1; _control = false; _actions.clear(); });
+      }
     } finally {
       _loading = false;
     }
@@ -150,8 +167,12 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
     try {
       final api = widget.controller.client;
       if (api == null) throw const ApiException('Backend is not connected');
+      final epoch = _foregroundEpoch;
       final result = await api.activateTrustedRemoteInput();
-      if (!mounted) return;
+      if (!mounted || !_foreground || epoch != _foregroundEpoch || widget.controller.client != api) {
+        try { await api.stopRemoteInput(); } catch (_) {}
+        return;
+      }
       setState(() {
         _input = result;
         _control = result['paired'] == true;
@@ -250,7 +271,9 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
           // Explicit queue pacing; a rejected key/click is retried once.
           await Future<void>.delayed(const Duration(milliseconds: 75));
           try {
-            await widget.controller.client?.sendRemoteInput(next);
+            if (_control && _paired && _fresh && _foreground) {
+              await widget.controller.client?.sendRemoteInput(next);
+            }
           } catch (retryError) {
             if (mounted && next['type'] != 'move') {
               setState(() => _error = retryError.toString());
@@ -422,10 +445,14 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
 
   Widget _desktopImage() {
     if (_frame == null) {
-      return const Center(child: Padding(
-        padding: EdgeInsets.all(30),
-        child: Text('Waiting for fresh images from the selected laptop display.',
-          style: TextStyle(color: Colors.white70), textAlign: TextAlign.center)));
+      return Center(child: Padding(
+        padding: const EdgeInsets.all(30),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(_error ?? screenWaitMessage(_sharing),
+            style: const TextStyle(color: Colors.white70), textAlign: TextAlign.center),
+          TextButton(onPressed: () => _refresh(force: true), child: const Text('Reconnect preview')),
+        ])));
+
     }
     if (_control && _paired) {
       return LayoutBuilder(builder: (context, limits) {

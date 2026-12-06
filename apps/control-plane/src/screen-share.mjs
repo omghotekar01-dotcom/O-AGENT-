@@ -29,6 +29,7 @@ export class ScreenShare {
       supported: true, capturing: true,
       fresh: !!s.frame && this.now() - s.lastFrameAt < FRAME_TTL_MS,
       reason: !s.frame ? "waiting_for_first_frame" : this.now() - s.lastFrameAt >= FRAME_TTL_MS ? "stale_frame" : "live",
+      captureId: s.captureId,
       durationMinutes: s.durationMinutes,
       startedAt: new Date(s.startedAt).toISOString(),
       displaySurface: s.displaySurface,
@@ -56,7 +57,7 @@ export class ScreenShare {
     const token = randomBytes(32).toString("base64url");
     const now = this.now();
     this.active = {
-      token, startedAt: now, durationMinutes, expiresAt: now + durationMinutes * 60 * 1000,
+      token, captureId: randomBytes(16).toString("hex"), startedAt: now, durationMinutes, expiresAt: now + durationMinutes * 60 * 1000,
       lastFrameAt: 0, frame: null, sequence: 0,
       displaySurface, sourceWidth, sourceHeight,
       averageFrameGapMs: null,
@@ -73,13 +74,14 @@ export class ScreenShare {
     const status = this.status();
     if (!status.capturing || !status.fresh)
       throw new DomainError(404, "No fresh, consented screen frame available");
-    return { bytes: this.active.frame, sequence: this.active.sequence };
+    return { bytes: this.active.frame, sequence: this.active.sequence, captureId: this.active.captureId };
   }
   // Returns null only when a client already has the newest live frame.
   // Never treats a stale frame as available, even if sequence matches.
-  frameSince(sequence) {
+  frameSince(sequence, captureId = null) {
     const frame = this.frame();
-    return Number.isSafeInteger(sequence) && sequence >= 0 &&
+    return (captureId == null || captureId === frame.captureId) &&
+      Number.isSafeInteger(sequence) && sequence >= 0 &&
       sequence === frame.sequence ? null : frame;
   }
   publish(token, bytes) {

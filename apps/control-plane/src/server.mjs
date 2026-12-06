@@ -153,8 +153,11 @@ const server = createServer(async (req, res) => {
       if (!owner) throw new DomainError(403, "Only the owner can view or share a screen");
       if (req.method === "GET" && path === "/api/screen/status")
         return send(res, 200, screenShare.status());
-      if (req.method === "POST" && path === "/api/screen/start")
-        return send(res, 201, screenShare.start(await readJson(req, 512)));
+      if (req.method === "POST" && path === "/api/screen/start") {
+        const started = screenShare.start(await readJson(req, 512));
+        remoteInput.stop(); // Never carry an input lease across capture sessions.
+        return send(res, 201, started);
+      }
       if (req.method === "POST" && path === "/api/screen/stop") {
         remoteInput.stop();
         return send(res, 200, screenShare.stop());
@@ -168,7 +171,10 @@ const server = createServer(async (req, res) => {
         const afterRaw = url.searchParams.get("after");
         const after = afterRaw != null && /^\d{1,12}$/.test(afterRaw)
           ? Number(afterRaw) : -1;
-        const image = screenShare.frameSince(after);
+        const captureId = url.searchParams.get("captureId");
+        if (captureId != null && !/^[a-f0-9]{32}$/.test(captureId))
+          throw new DomainError(400, "Invalid capture identifier");
+        const image = screenShare.frameSince(after, captureId);
         if (image == null) {
           res.writeHead(204, { "cache-control": "no-store",
             "x-content-type-options": "nosniff" });
@@ -180,6 +186,7 @@ const server = createServer(async (req, res) => {
           "cache-control": "no-store",
           "x-content-type-options": "nosniff",
           "x-oagent-frame-sequence": String(image.sequence),
+          "x-oagent-capture-id": image.captureId,
         });
         res.end(image.bytes);
         return;
