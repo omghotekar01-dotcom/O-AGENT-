@@ -123,7 +123,7 @@ class _NativeProviderSessionDetailState extends State<NativeProviderSessionDetai
             style:const TextStyle(fontSize:23,fontWeight:FontWeight.w800)),
           const SizedBox(height:7),
           const Text('A genuine SDK session from this enrolled worker. '
-            'This is not an external Claude/Copilot website takeover.',
+            'Only completed O-AGENT turns are imported into this history.',
             style:TextStyle(color:Color(0xFF607078),height:1.4)),
           const SizedBox(height:16),
           _panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
@@ -145,8 +145,7 @@ class _NativeProviderSessionDetailState extends State<NativeProviderSessionDetai
           if(error!=null)Text(error!,
             style:const TextStyle(color:Colors.red)),
           if(!loading&&history.isEmpty)
-            _panel(const Text('No completed turns were available for this '
-              'session. Results only appear after the worker confirms them.')),
+            _panel(const Text('No completed O-AGENT turns are stored for this session. You can request a continuation of a discovered SDK session; earlier native messages remain in the provider.')),
           for(final turn in history)...[
             _panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
               const Text('YOU',style:TextStyle(

@@ -25,7 +25,8 @@ export async function sessionDirectory(client,{now=Date.now()}={}){
       cwd:s.cwd,sourceKind:s.sourceKind,updatedAt:s.updatedAt,
       ready:recent(byId.get(s.deviceId),"codex_cli_turn")&&Date.parse(s.syncedAt)>now-300000})),
     ...sdk.map(s=>({deviceId:s.deviceId,sessionId:s.sessionId,kind:s.kind,cwd:s.cwd,
-      updatedAt:s.updatedAt,ready:recent(byId.get(s.deviceId),s.kind)})),
+      updatedAt:s.updatedAt,sourceKind:s.sourceKind,ready:recent(byId.get(s.deviceId),s.kind)&&
+        (s.sourceKind!=="sdk_discovered"||Date.parse(s.syncedAt)>now-300000)})),
   ].filter(s=>byId.has(s.deviceId));
   const providers=Object.entries(kinds).map(([kind,label])=>({
     kind,label,devices:devices.filter(d=>Array.isArray(d.capabilities)&&d.capabilities.includes(kind))

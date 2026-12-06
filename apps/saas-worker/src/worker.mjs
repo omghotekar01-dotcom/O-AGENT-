@@ -6,6 +6,7 @@ import {deviceHeaders} from "../../saas/src/device-crypto.mjs";
 import {runProviderTurn} from "../../gateway/src/provider-turn.mjs";
 import {runCodexTurn} from "../../gateway/src/codex-turn.mjs";
 import {discoverStoredCodexSessions} from "../../gateway/src/codex-session-discovery.mjs";
+import {discoverNativeSessions} from "../../gateway/src/native-session-discovery.mjs";
 import {readIdentity} from "./enroll.mjs";
 import {checkLocalModel,runLocalModel} from "./local-model.mjs";
 
@@ -67,7 +68,7 @@ export class SignedCloudWorker {
     this.fetchImpl=fetchImpl;this.providerRunner=providerRunner;
     this.codexRunner=codexRunner;this.sessionReader=sessionReader;
     this.localFetch=localFetch;this.localReady=false;this.lastLocalCheck=-Infinity;
-    this.lastSessionSync=-Infinity;this.now=now;this.wait=wait;
+    this.lastSessionSync=-Infinity;this.lastSdkSync=-Infinity;this.sdkSync=null;this.now=now;this.wait=wait;
     this.renewIntervalMs=renewIntervalMs;this.revoked=false;
   }
   async api(path,{body={},method="POST"}={}){
@@ -251,6 +252,21 @@ export class SignedCloudWorker {
       console.warn("Codex session listing unavailable on this worker; supervised operations remain available.");
     }
   }
+  // Explicit opt-in metadata discovery. Keep it separate from execution/heartbeat
+  // so a slow SDK listing cannot freeze the trusted worker. Never scan other apps.
+  syncNativeSdkSessions(){
+    if(this.revoked||this.env.OAGENT_ENABLE_SDK_DISCOVERY!=="1"||
+       this.sdkSync||this.now()-this.lastSdkSync<90000)return;
+    this.lastSdkSync=this.now();
+    this.sdkSync=(async()=>{
+      const result=await discoverNativeSessions({root:this.root,env:this.env});
+      const kinds=Object.entries(result.states).filter(([,state])=>state==="metadata_available").map(([kind])=>kind);
+      if(!this.revoked&&kinds.length)await this.api("/v1/device/sdk-sessions",{
+        body:{kinds,sessions:result.sessions.filter(s=>kinds.includes(s.kind))},
+      });
+    })().catch(()=>console.warn("Native SDK discovery unavailable; existing supervised tools remain available."))
+      .finally(()=>{this.sdkSync=null;});
+  }
   async refreshLocalCapability(){
     if(this.env.OAGENT_ENABLE_LOCAL_AI!=="1"||this.now()-this.lastLocalCheck<60000)return;
     let ready=false;
@@ -268,6 +284,7 @@ export class SignedCloudWorker {
     await this.refreshLocalCapability();
     const {run}=await this.api("/v1/device/claim");
     if(!run){
+      this.syncNativeSdkSessions();
       await this.syncSavedSessions();
       return {claimed:false};
     }

@@ -12,6 +12,7 @@ export async function exportOwnerData(client,identity,{limit=2000,maxBytes=8_000
   const queries={
     devices:"SELECT id,name,capabilities,workspace_root,created_at,last_seen_at,revoked_at,codex_session_health,codex_last_checked_at FROM devices ORDER BY created_at",
     runs:"SELECT id,device_id,kind,mode,prompt,cwd,session_id,action_hash,status,result,error,created_at,updated_at FROM runs ORDER BY created_at",
+    sdkSessions:"SELECT device_id,kind,session_id,cwd,title,modified_at,synced_at FROM sdk_session_snapshots ORDER BY synced_at",
     assistantPlans:"SELECT id,run_ids,created_at FROM assistant_plans ORDER BY created_at",
     assistantMonitor:"SELECT failure_alerts,health_alerts,health_checked_at,offline_workers,interrupted_runs,updated_at FROM assistant_monitor",
     assistantMemory:"SELECT id,note,created_at FROM assistant_memory ORDER BY created_at",

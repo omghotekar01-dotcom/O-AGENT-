@@ -202,8 +202,12 @@ export async function createRun(client,tenantId,subject,body,requestKey,
       "SELECT 1 FROM runs WHERE device_id=$1 AND kind=$2 AND cwd=$3 "+
       "AND status='completed' AND result->>'sessionId'=$4 LIMIT 1",
       [body.deviceId,kind,cwd,sessionId]);
-    if(!priorSdk.rowCount)
-      throw httpError(409,"Saved SDK session does not belong to this worker, provider and project. Start a new approved session instead.");
+    if(!priorSdk.rowCount){
+      const snapshot=await client.query(
+        "SELECT 1 FROM sdk_session_snapshots WHERE device_id=$1 AND kind=$2 AND cwd=$3 AND session_id=$4 AND synced_at>now()-interval '5 minutes' LIMIT 1",
+        [body.deviceId,kind,cwd,sessionId]);
+      if(!snapshot.rowCount)throw httpError(409,"Saved SDK session does not belong to this worker, provider and project. Refresh the signed session snapshot or start a new approved session.");
+    }
   }
   const digest=actionDigest({deviceId:body.deviceId,kind,mode,prompt,cwd,sessionId});
   // Expired owner approvals must not permanently exhaust a tenant's quota.
@@ -521,7 +525,7 @@ export async function deleteOwnAccount(client,tenantId,subject,body){
     "DELETE FROM pending_devices WHERE approved_device_id IN (SELECT id FROM devices WHERE tenant_id=$1)",
     [tenantId]);
   for(const name of ["run_events","approvals","audit_events",
-       "codex_sessions","conversation_links","assistant_memory","assistant_monitor","assistant_plans",
+       "codex_sessions","conversation_links","assistant_memory","assistant_monitor","assistant_plans","sdk_session_snapshots",
       "push_subscriptions","runs","device_auth_keys","devices"]){
     await client.query("DELETE FROM "+name+" WHERE tenant_id=$1",[tenantId]);
   }

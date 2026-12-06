@@ -1,4 +1,5 @@
 import {httpError,isUUID} from "./operations.mjs";
+import {listSdkSnapshots} from "./sdk-session-snapshots.mjs";
 const SDK_KINDS=new Set(["claude_agent_turn","copilot_sdk_turn"]);
 const SESSION_ID=/^[A-Za-z0-9_-]{8,120}$/;
 
@@ -24,7 +25,15 @@ export async function listProviderSessions(client){
     "ORDER BY r.device_id,r.kind,r.result->>'sessionId',r.updated_at DESC "+
     ") recent ORDER BY recent.\"updatedAt\" DESC LIMIT 80"
   );
-  return rows;
+  const snapshots=await listSdkSnapshots(client);
+  const combined=new Map();
+  const key=s=>JSON.stringify([s.deviceId,s.kind,s.sessionId,s.cwd]);
+  for(const s of snapshots)combined.set(key(s),{...s,sourceKind:"sdk_discovered",lastPrompt:s.title,preview:"Existing SDK session; history is not imported"});
+  for(const r of rows){
+    const prior=combined.get(key(r));
+    combined.set(key(r),{...prior,...r,sourceKind:"oagent_completed"});
+  }
+  return [...combined.values()].sort((a,b)=>Date.parse(b.updatedAt)-Date.parse(a.updatedAt)).slice(0,80);
 }
 export async function providerSessionHistory(client,{kind,deviceId,sessionId}){
   if(!SDK_KINDS.has(kind)||!isUUID(deviceId)||!SESSION_ID.test(sessionId))
@@ -39,6 +48,9 @@ export async function providerSessionHistory(client,{kind,deviceId,sessionId}){
     "AND (r.session_id=$3 OR r.result->>'sessionId'=$3) "+
     "ORDER BY r.created_at DESC LIMIT 30",[deviceId,kind,sessionId]
   );
-  if(!rows.length)throw httpError(404,"No verified SDK conversation on this worker");
+  if(!rows.length){
+    const snapshot=await client.query("SELECT 1 FROM sdk_session_snapshots s JOIN devices d ON d.id=s.device_id WHERE s.device_id=$1 AND s.kind=$2 AND s.session_id=$3 AND d.revoked_at IS NULL AND s.synced_at>now()-interval '5 minutes' LIMIT 1",[deviceId,kind,sessionId]);
+    if(!snapshot.rowCount)throw httpError(404,"No verified SDK conversation on this worker");
+  }
   return {turns:rows.reverse()};
 }

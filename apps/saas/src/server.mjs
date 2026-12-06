@@ -14,6 +14,7 @@ import {registerPush,unregisterPush,pushStatus,notifyTenant} from "./push.mjs";
 import {exportOwnerData} from "./export.mjs";
 import {tenantUsage} from "./billing.mjs";
 import {listProviderSessions,providerSessionHistory} from "./provider-sessions.mjs";
+import {storeSdkSnapshot} from "./sdk-session-snapshots.mjs";
 import {sessionDirectory} from "./session-directory.mjs";
 import {listAssistantMemory,saveAssistantMemory,removeAssistantMemory} from "./assistant-memory.mjs";
 import {createAssistantPlan,listAssistantPlans,assistantMonitor,setAssistantMonitor} from "./assistant-orchestration.mjs";
@@ -189,7 +190,7 @@ export function makeSaasServer({config,pool,authenticate,now=()=>Date.now()}){
         // signature + short timestamp + database-backed replay nonce.
         if(!["POST","GET"].includes(method))throw httpError(405,"Invalid worker method");
         const raw=method==="POST"?await bytes(req,
-          path==="/v1/device/sessions"?80000:20000):Buffer.alloc(0);
+          ["/v1/device/sessions","/v1/device/sdk-sessions"].includes(path)?80000:20000):Buffer.alloc(0);
         if(method==="POST")assertJson(req);
         const device=await verifyDeviceHeaders(pool,{
           headers:req.headers,method,path,rawBody:raw,now});
@@ -201,6 +202,8 @@ export function makeSaasServer({config,pool,authenticate,now=()=>Date.now()}){
           if(!scoped.rowCount)throw httpError(403,"Device revoked or unavailable");
           return fn(client,tenantId);
         });
+        if(method==="POST"&&path==="/v1/device/sdk-sessions")
+          return reply(res,200,await call((c,t)=>storeSdkSnapshot(c,t,device.deviceId,data)));
         if(method==="POST"&&path==="/v1/device/sessions")
           return reply(res,200,await call((c,t)=>
             storeCodexSessions(c,t,device.deviceId,data)));

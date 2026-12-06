@@ -429,8 +429,7 @@ class _WorkState extends State<_Work>{
         const SizedBox(height:9),
         if(widget.c.providerSessions.isEmpty)
           const _Blank('No SDK-owned conversations yet',
-            'Completed Claude and GitHub Copilot SDK sessions from your '
-            'trusted workers appear here. These are not external website tabs.')
+            'Existing SDK sessions discovered on trusted workers and completed O-AGENT turns appear here. Enable SDK discovery on the PC. These are not consumer website tabs.')
         else for(final provider in widget.c.providerSessions.take(20))...[
           _Panel(child:InkWell(
             onTap:()=>Navigator.push(context,MaterialPageRoute<void>(
@@ -451,7 +450,7 @@ class _WorkState extends State<_Work>{
               ]),
               const SizedBox(height:7),
               Text(_val(provider['lastPrompt'],
-                'Completed SDK conversation'),
+                'Saved SDK conversation'),
                 maxLines:2,overflow:TextOverflow.ellipsis),
               const SizedBox(height:5),
               Text(_val(provider['deviceName'])+' · '+

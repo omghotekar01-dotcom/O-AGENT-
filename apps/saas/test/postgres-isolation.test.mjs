@@ -15,6 +15,7 @@ import {saveConversationLink,listConversationLinks,removeConversationLink} from 
 import {saveAssistantMemory,listAssistantMemory,removeAssistantMemory} from "../src/assistant-memory.mjs";
 import {assistantMonitor,setAssistantMonitor,createAssistantPlan,listAssistantPlans} from "../src/assistant-orchestration.mjs";
 import {checkWorkspaceHealth} from "../src/assistant-health.mjs";
+import {storeSdkSnapshot} from "../src/sdk-session-snapshots.mjs";
 
 test("PostgreSQL enforces tenant isolation, signed device enrollment and one-time approvals",
   {timeout:45000,skip:!process.env.OAGENT_TEST_DATABASE_URL},async()=>{
@@ -25,7 +26,7 @@ test("PostgreSQL enforces tenant isolation, signed device enrollment and one-tim
       const versions=await admin.query(
         "SELECT name,length(checksum) AS length FROM schema_migrations ORDER BY name");
       assert.deepEqual(versions.rows.map(x=>x.name),
-        ["001_init.sql","002_legacy_upgrade.sql","003_team_workspaces.sql","004_codex_sessions.sql","005_codex_health.sql","006_conversation_links.sql","007_assistant_memory.sql","008_assistant_monitor.sql","009_assistant_plans.sql","010_assistant_health.sql"]);
+        ["001_init.sql","002_legacy_upgrade.sql","003_team_workspaces.sql","004_codex_sessions.sql","005_codex_health.sql","006_conversation_links.sql","007_assistant_memory.sql","008_assistant_monitor.sql","009_assistant_plans.sql","010_assistant_health.sql","011_sdk_session_snapshots.sql"]);
       assert.ok(versions.rows.every(x=>x.length===64));
       await admin.query("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='oagent_test_runtime') THEN CREATE ROLE oagent_test_runtime LOGIN PASSWORD 'temporary-testing-password' NOSUPERUSER NOBYPASSRLS; END IF; END $$");
       await admin.query("GRANT USAGE ON SCHEMA public TO oagent_test_runtime");
@@ -178,6 +179,17 @@ test("PostgreSQL enforces tenant isolation, signed device enrollment and one-tim
           c,t,owner.subject,{...payload,
             cwd:"/work/other",sessionId:"claude-sdk-session-45678"},
           randomUUID()+"_wrongfolder")),/Saved SDK session does not belong/);
+        const existingId="existing-sdk-session-123";
+        await withTenant(pool,tenantA,(c,t)=>storeSdkSnapshot(c,t,device.deviceId,
+          {kinds:["claude_agent_turn"],sessions:[{kind:"claude_agent_turn",sessionId:existingId,cwd:payload.cwd,title:"Existing local project",modifiedAt:null}]}));
+        assert.ok((await withIdentity(pool,owner,listProviderSessions)).some(s=>s.sessionId===existingId&&s.sourceKind==="sdk_discovered"));
+        assert.deepEqual(await withIdentity(pool,stranger,listProviderSessions),[]);
+        assert.deepEqual(await withIdentity(pool,owner,c=>providerSessionHistory(c,{kind:"claude_agent_turn",deviceId:device.deviceId,sessionId:existingId})),{turns:[]});
+        const existingRun=await withIdentity(pool,owner,(c,t)=>createRun(c,t,owner.subject,{...payload,sessionId:existingId},randomUUID()+"_discovered"));
+        assert.equal(existingRun.status,"waiting_for_approval");
+        await withIdentity(pool,owner,(c,t)=>cancelRun(c,t,owner.subject,existingRun.runId));
+        await withTenant(pool,tenantA,(c,t)=>storeSdkSnapshot(c,t,device.deviceId,{kinds:["claude_agent_turn"],sessions:[]}));
+        await assert.rejects(()=>withIdentity(pool,owner,(c,t)=>createRun(c,t,owner.subject,{...payload,sessionId:existingId},randomUUID()+"_removed")),/does not belong/);
         const sdkContinued=await withIdentity(pool,owner,(c,t)=>createRun(
           c,t,owner.subject,{...payload,
             sessionId:"claude-sdk-session-45678"},
