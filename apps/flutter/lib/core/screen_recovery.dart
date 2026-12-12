@@ -1,3 +1,19 @@
+import 'dart:async';
+
+/// Only a newly downloaded JPEG resets this deadline. Status polls and 204
+/// responses cannot keep a frozen desktop visible indefinitely.
+class FrameDeadline {
+  Timer? _timer;
+  void received(void Function() onStall) {
+    cancel();
+    _timer = Timer(const Duration(seconds: 4), onStall);
+  }
+  void cancel() {
+    _timer?.cancel();
+    _timer = null;
+  }
+}
+
 /// Safe frame cursor and diagnostic helpers shared by both native viewers.
 String? screenCaptureId(Map<String,dynamic>? status) =>
   status?['captureId']?.toString() ?? status?['startedAt']?.toString();

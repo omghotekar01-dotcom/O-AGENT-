@@ -71,6 +71,7 @@ class AgentApi {
     String method = 'GET',
     Map<String, dynamic>? body,
     String? idempotencyKey,
+    String? captureId,
   }) async {
     try {
       final timeout = path == "/api/ai/chat" || path == "/api/account/chat" || path.endsWith("/verify") || path == "/api/ai/refine" || path.endsWith("/messages") ? const Duration(seconds: 85) : const Duration(seconds: 15);
@@ -78,6 +79,7 @@ class AgentApi {
       final request = await _http.openUrl(method, url).timeout(timeout);
       request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_token');
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      if (captureId != null) request.headers.set('X-OAGENT-Capture-Id', captureId);
       if (idempotencyKey != null) request.headers.set('Idempotency-Key', idempotencyKey);
       if (body != null) {
         request.headers.contentType = ContentType.json;
@@ -199,8 +201,8 @@ class AgentApi {
   /// explicitly authorized Windows capability, never implied by viewing.
   Future<Map<String, dynamic>> screenStatus() => _request('/api/screen/status');
 
-  Future<Map<String, dynamic>> stopScreenShare() =>
-    _request('/api/screen/stop', method: 'POST');
+  Future<Map<String, dynamic>> stopScreenShare({String? captureId}) =>
+    _request('/api/screen/stop', method: 'POST', captureId: captureId);
 
   Future<Uint8List?> screenFrame() async {
     try { return (await screenFrameUpdate())?.bytes; }

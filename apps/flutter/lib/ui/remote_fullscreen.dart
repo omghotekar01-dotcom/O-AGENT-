@@ -24,6 +24,7 @@ class RemoteFullscreenScreen extends StatefulWidget {
 class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
     with WidgetsBindingObserver {
   Timer? _poller;
+  final _deadline = FrameDeadline();
   Uint8List? _frame;
   Map<String, dynamic>? _sharing;
   Map<String, dynamic>? _input;
@@ -58,6 +59,8 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
+      _deadline.cancel();
+      _loading = false;
       _foregroundEpoch++;
       if (_control && _paired) unawaited(_stop());
       if (mounted) setState(() { _frame = null; _sharing = null; _frameSequence = -1; _actions.clear(); _control = false; });
@@ -79,6 +82,7 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
         .catchError((Object _) {}));
     }
     _poller?.cancel();
+    _deadline.cancel();
     _actions.clear();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
@@ -112,6 +116,17 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
         if (changed) { _frame = null; _frameSequence = -1; _control = false; _actions.clear(); }
         if (input != null) _input = input;
         if (picture != null) {
+          _deadline.received(() {
+            if (!mounted || _frame == null) return;
+            setState(() {
+              _frame = null;
+              _frameSequence = -1;
+              _sharing = null;
+              _control = false;
+              _actions.clear();
+              _error = 'Screen updates stalled. Input paused. Retrying automatically.';
+            });
+          });
           _frame = picture.bytes;
           _frameSequence = picture.sequence;
         } else if (sharing['fresh'] != true) {
@@ -129,7 +144,7 @@ class _RemoteFullscreenState extends State<RemoteFullscreenScreen>
         setState(() { _error = e.toString(); _sharing = null; _frame = null; _frameSequence = -1; _control = false; _actions.clear(); });
       }
     } finally {
-      _loading = false;
+      if (epoch == _foregroundEpoch) _loading = false;
     }
   }
 

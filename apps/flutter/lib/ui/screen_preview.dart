@@ -16,6 +16,7 @@ class ScreenPreviewScreen extends StatefulWidget {
 }
 class _ScreenPreviewState extends State<ScreenPreviewScreen> with WidgetsBindingObserver {
   Timer? timer;
+  final deadline = FrameDeadline();
   Map<String, dynamic>? status;
   Uint8List? frame;
   String? error;
@@ -26,17 +27,18 @@ class _ScreenPreviewState extends State<ScreenPreviewScreen> with WidgetsBinding
   bool get foreground => ![AppLifecycleState.paused,AppLifecycleState.hidden,
     AppLifecycleState.detached].contains(WidgetsBinding.instance.lifecycleState);
   @override void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!foreground) { epoch++; if(mounted)setState(() { frame=null; status=null; frameSequence=-1; }); }
+    if (!foreground) { deadline.cancel(); loading=false; epoch++; if(mounted)setState(() { frame=null; status=null; frameSequence=-1; }); }
     else if(state==AppLifecycleState.resumed) unawaited(_refresh());
   }
   @override void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _refresh();
+    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _refresh(); });
     timer = Timer.periodic(const Duration(milliseconds: 600), (_) => _refresh());
   }
-  @override void dispose() { WidgetsBinding.instance.removeObserver(this); timer?.cancel(); super.dispose(); }
+  @override void dispose() { WidgetsBinding.instance.removeObserver(this); timer?.cancel(); deadline.cancel(); super.dispose(); }
   Future<void> _refresh() async {
+    if (!mounted || ModalRoute.isCurrentOf(context) == false) return;
     if (loading || !mounted || !foreground || stopping) return;
     final api = widget.controller.client;
     if (api == null) return;
@@ -57,6 +59,15 @@ class _ScreenPreviewState extends State<ScreenPreviewScreen> with WidgetsBinding
           status = current;
           if(changed){frame=null;frameSequence=-1;}
           if (jpeg != null) {
+            deadline.received(() {
+              if (!mounted || frame == null) return;
+              setState(() {
+                frame = null;
+                frameSequence = -1;
+                status = null;
+                error = 'Screen updates stalled. Checking the laptop connection.';
+              });
+            });
             frame = jpeg.bytes;
             frameSequence = jpeg.sequence;
           } else if (current['fresh'] != true) {
@@ -68,10 +79,13 @@ class _ScreenPreviewState extends State<ScreenPreviewScreen> with WidgetsBinding
       }
     } catch (e) {
       if (mounted && generation==epoch && api==widget.controller.client) setState(() {error=e.toString();status=null;frame=null;frameSequence=-1;});
-    } finally { loading = false; }
+    } finally { if (generation == epoch) loading = false; }
   }
   Future<void> _stop() async {
     if (stopping) return;
+    final api = widget.controller.client;
+    final id = status?['captureId']?.toString();
+    if (api == null) return;
     final agreed = await showDialog<bool>(context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Stop screen sharing?'),
@@ -83,10 +97,16 @@ class _ScreenPreviewState extends State<ScreenPreviewScreen> with WidgetsBinding
           FilledButton(onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Stop sharing')),
         ]));
-    if (agreed != true || !mounted) return;
+    if (agreed != true || !mounted || api != widget.controller.client) return;
+    if (id != status?['captureId']?.toString()) {
+      setState(() => error = 'Screen session changed. Review the active share again.');
+      return;
+    }
+    deadline.cancel();
+    loading = false;
     setState(() { stopping = true; epoch++; frame=null;status=null;frameSequence=-1; });
     try {
-      await widget.controller.client?.stopScreenShare();
+      await api.stopScreenShare(captureId: id);
       if (mounted) setState(() => frame = null);
     } catch (e) { if (mounted) setState(() => error = e.toString()); }
     finally { if (mounted) setState(() => stopping = false); }
