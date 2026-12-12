@@ -159,6 +159,11 @@ const server = createServer(async (req, res) => {
         return send(res, 201, started);
       }
       if (req.method === "POST" && path === "/api/screen/stop") {
+        // Publisher cleanup must never revoke a replacement display or its input.
+        // The authenticated owner's unconditional emergency stop remains available.
+        const expected = req.headers["x-oagent-capture-id"];
+        if (expected !== undefined && expected !== screenShare.status().captureId)
+          throw new DomainError(409, "Screen capture has already changed");
         remoteInput.stop();
         return send(res, 200, screenShare.stop());
       }

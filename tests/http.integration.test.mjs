@@ -127,6 +127,14 @@ test("HTTP API authenticates, dispatches and persists actual lifecycle", { timeo
     assert.equal(unchangedFrame.status, 204);
     assert.equal((await unchangedFrame.arrayBuffer()).byteLength,0);
     assert.equal((await call("/api/screen/stop",apiToken,"POST")).status,200);
+    const replacement = await call("/api/screen/start",apiToken,"POST");
+    const stopCapture = id => fetch(url + "/api/screen/stop",{
+      method:"POST",headers:{authorization:"Bearer "+apiToken,"x-oagent-capture-id":id},
+    });
+    assert.equal((await stopCapture(screenSession.payload.captureId)).status,409);
+    assert.equal((await call("/api/screen/status",apiToken)).payload.captureId,
+      replacement.payload.captureId);
+    assert.equal((await stopCapture(replacement.payload.captureId)).status,200);
     assert.equal(remote.payload.activeRuns, 0);
     assert.ok(Array.isArray(remote.payload.sources));
     assert.equal((await call("/api/ai/threads", personalToken)).status, 403);

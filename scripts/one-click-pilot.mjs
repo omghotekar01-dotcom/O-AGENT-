@@ -1,3 +1,4 @@
+import {preflight} from "./preflight.mjs";
 import {execFileSync,spawn} from "node:child_process";
 import {existsSync} from "node:fs";
 import {join,dirname,resolve} from "node:path";
@@ -185,7 +186,7 @@ export async function launchOneClick({
 }
 
 if(process.argv[1]&&fileURLToPath(import.meta.url)===resolve(process.argv[1])){
-  launchOneClick().catch(error=>{
+  Promise.resolve().then(()=>preflight()).then(()=>launchOneClick()).catch(error=>{
     // All operational errors are deliberate user-facing remedies.
     // Never print Docker credentials, environment values or stack traces.
     console.error("[FIX] "+(error instanceof Error?error.message:"O-AGENT setup failed."));

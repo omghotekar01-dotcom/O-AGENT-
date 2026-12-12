@@ -1,4 +1,26 @@
-> **O-AGENT product direction (iOS + Android):** Agents and real existing AI sessions are the main user experience. The same Flutter application uses Cupertino-style controls on both platforms. Real Codex and recorded SDK sessions are capability-gated; ChatGPT/Claude consumer tabs are not falsely advertised as remotely controllable. See [agent-first implementation and acceptance plan](docs/O_AGENT_PRODUCT_ALIGNMENT.md).\n\n> **Windows private-pilot one-click launcher:** Double-click **[START-O-AGENT.cmd](START-O-AGENT.cmd)** from the complete `feat/saas-secure-control-plane-20261114` branch. It starts and checks the private server, verifies native OAuth, shows the phone address, and starts the trusted worker after one-time project selection. See **[native phone first login](docs/NATIVE_PHONE_FIRST_LOGIN.md)**. Do not use separate setup scripts during normal startup. The owner must still sign in and explicitly verify first-time pairing.
+> **O-AGENT product direction (iOS + Android):** Agents and real existing AI sessions are the main user experience. The same Flutter application uses Cupertino-style controls on both platforms. Real Codex and recorded SDK sessions are capability-gated; ChatGPT/Claude consumer tabs are not falsely advertised as remotely controllable. See [agent-first implementation and acceptance plan](docs/O_AGENT_PRODUCT_ALIGNMENT.md).
+
+> **Windows private-pilot one-click launcher:** Double-click **[START-O-AGENT.cmd](START-O-AGENT.cmd)** from the complete `feat/saas-secure-control-plane-20261114` branch. It starts and checks the private server, verifies native OAuth, shows the phone address, and starts the trusted worker after one-time project selection. See **[native phone first login](docs/NATIVE_PHONE_FIRST_LOGIN.md)**. Do not use separate setup scripts during normal startup. The owner must still sign in and explicitly verify first-time pairing.
+
+### First launch and optional AI accounts
+
+Use an existing checkout when updating. In PowerShell from its root, run the following commands in order. Stop if Git reports a conflict or a failed update.
+
+```powershell
+git fetch origin
+git switch feat/saas-secure-control-plane-20261114
+git pull --ff-only origin feat/saas-secure-control-plane-20261114
+.\START-O-AGENT.cmd
+```
+
+1. Install Node.js 22.12+, Docker Desktop with Compose and Tailscale. Connect both devices to your private tailnet with MagicDNS and HTTPS enabled. Keep the laptop awake. The launcher checks local prerequisites before starting services.
+2. Choose a trusted folder, review the Codex sync prompt, sign in at the displayed private address and match the device fingerprint. See [first login](docs/NATIVE_PHONE_FIRST_LOGIN.md) for the initial account and MFA steps.
+3. For Claude or Copilot, configure authorized SDKs with `CONFIGURE-PROJECTS.cmd`, install them with `INSTALL-NATIVE-AGENT-SDKS.cmd` and sign in through each provider. Stop the previous worker before running `.\START-O-AGENT.cmd --providers`. Select Y or N separately for each provider and for project session metadata. These choices apply only to this launch. Loaded packages do not prove account access. Check a supervised read-only turn before relying on a connection.
+4. Existing remote gateway users can open `/screen-capture` on the laptop at the displayed gateway address. Choose a duration and display explicitly. After an interruption, verify Tailscale, gateway health and the laptop sharing indicator. If expired, choose the display again. [Remote acceptance checks](docs/REMOTE_CONTROL_ACCEPTANCE.md) cover physical-device verification.
+
+### Historical release notes
+
+The following entries describe earlier versions. See the [current operations contract](docs/UNIVERSAL_AI_OPERATIONS_CONTRACT.md) for provider limitations.
 
 ## v0.4.0 — Remote Codex mission-control staging build
 

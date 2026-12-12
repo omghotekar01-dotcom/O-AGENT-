@@ -100,7 +100,9 @@ try {
     if (Get-Command codex -ErrorAction SilentlyContinue) {
       Write-Host '[PASS] Codex session sync enabled for your trusted project.'
     } else {
-      Write-Host '[INFO] Codex sync enabled, but Codex CLI was not found. Install and sign in to Codex on this PC to create real saved sessions.'
+      $env:OAGENT_ENABLE_CODEX_LOCAL_SYNC = '0'
+      $env:OAGENT_ENABLE_CODEX_DISCOVERY = '0'
+      Write-Host '[INFO] Codex sync paused because Codex CLI was not found. Install and sign in to Codex on this PC to create real saved sessions.'
     }
   } else {
     Write-Host '[INFO] Codex session discovery is disabled by your saved choice.'
