@@ -26,7 +26,7 @@ test("PostgreSQL enforces tenant isolation, signed device enrollment and one-tim
       const versions=await admin.query(
         "SELECT name,length(checksum) AS length FROM schema_migrations ORDER BY name");
       assert.deepEqual(versions.rows.map(x=>x.name),
-        ["001_init.sql","002_legacy_upgrade.sql","003_team_workspaces.sql","004_codex_sessions.sql","005_codex_health.sql","006_conversation_links.sql","007_assistant_memory.sql","008_assistant_monitor.sql","009_assistant_plans.sql","010_assistant_health.sql","011_sdk_session_snapshots.sql"]);
+        ["001_init.sql","002_legacy_upgrade.sql","003_team_workspaces.sql","004_codex_sessions.sql","005_codex_health.sql","006_conversation_links.sql","007_assistant_memory.sql","008_assistant_monitor.sql","009_assistant_plans.sql","010_assistant_health.sql","011_sdk_session_snapshots.sql","012_ordered_runs.sql"]);
       assert.ok(versions.rows.every(x=>x.length===64));
       await admin.query("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='oagent_test_runtime') THEN CREATE ROLE oagent_test_runtime LOGIN PASSWORD 'temporary-testing-password' NOSUPERUSER NOBYPASSRLS; END IF; END $$");
       await admin.query("GRANT USAGE ON SCHEMA public TO oagent_test_runtime");
@@ -269,6 +269,33 @@ test("PostgreSQL enforces tenant isolation, signed device enrollment and one-tim
           error.status===409&&/another account/.test(error.message));
         await withIdentity(pool,owner,c=>unregisterPush(c,subscription.endpoint));
         assert.equal((await withIdentity(pool,owner,pushStatus)).subscribedDevices,0);
+        // Approve in reverse order. The device must still wait for success.
+        for(const success of [true,false]){
+          const plan=await withIdentity(pool,owner,(c,t)=>createAssistantPlan(c,t,owner,{
+            requestId:randomUUID(),execution:"sequential",
+            steps:[payload,{...payload,cwd:"/work/next"}],
+          }));
+          const [first,next]=plan.runs;
+          const approve=item=>withIdentity(pool,owner,(c,t)=>decideApproval(c,t,owner.subject,
+            item.approvalId,{approve:true,expectedActionHash:item.actionHash}));
+          const claim=()=>withTenant(pool,tenantA,(c,t)=>claimRun(c,t,device.deviceId));
+          await approve(next);
+          assert.equal((await claim()).run,null);
+          await approve(first);
+          const current=(await claim()).run;
+          assert.equal(current.id,first.runId);
+          const finish=(r,ok)=>withTenant(pool,tenantA,(c,t)=>finishRun(c,t,device.deviceId,r.id,
+            {leaseToken:r.leaseToken,ok,result:{message:"done"},error:ok?undefined:"test failure"}));
+          await finish(current,success);
+          const following=(await claim()).run;
+          if(success){
+            assert.equal(following.id,next.runId);
+            await finish(following,true);
+          }else{
+            assert.equal(following,null);
+            assert.equal((await withIdentity(pool,owner,c=>runDetail(c,next.runId))).status,"cancelled");
+          }
+        }
         const pending=await withIdentity(pool,owner,(c,t)=>
           createRun(c,t,owner.subject,payload,randomUUID()+"_pending"));
         assert.equal((await withIdentity(pool,owner,(c,t)=>

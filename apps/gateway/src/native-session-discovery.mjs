@@ -1,9 +1,8 @@
+import {copilotOptions,startAuthenticated} from "./copilot-options.mjs";
 import { realpath } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 
 const SESSION_ID = /^[A-Za-z0-9_-]{8,120}$/;
-const OS_ENV = new Set(["HOME", "USERPROFILE", "PATH", "APPDATA", "LOCALAPPDATA",
-  "HOMEDRIVE", "HOMEPATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "COMSPEC", "XDG_CONFIG_HOME"]);
 const safeText = s => typeof s === "string"
   ? s.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 160) : "";
 function safeDate(value) {
@@ -59,14 +58,10 @@ export async function discoverNativeSessions({
   if (env.OAGENT_ENABLE_COPILOT_SDK === "1") {
     let client;
     try {
-      const sdk = await importSdk("@github/copilot-sdk");
+      const sdk = await importSdk("@microsoft/copilot-sdk");
       if (typeof sdk.CopilotClient !== "function") throw Error("Unsupported SDK");
-      const narrowEnv = Object.fromEntries(Object.entries(env).filter(([key, val]) =>
-        OS_ENV.has(key.toUpperCase()) && typeof val === "string"));
-      client = new sdk.CopilotClient({
-        workingDirectory: root, useLoggedInUser: true, env: narrowEnv, logLevel: "error",
-      });
-      await client.start();
+      client = new sdk.CopilotClient(copilotOptions(root,env));
+      await startAuthenticated(client);
       if (typeof client.listSessions !== "function") throw Error("Unsupported SDK");
       await append("copilot_sdk_turn", await client.listSessions(), x => x?.context?.cwd);
       states.copilot_sdk_turn = "metadata_available";

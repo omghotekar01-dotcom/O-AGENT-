@@ -11,7 +11,7 @@ if (($config.PSObject.Properties.Name -contains 'ClaudeSdkEnabled') -and
 }
 if (($config.PSObject.Properties.Name -contains 'CopilotSdkEnabled') -and
     $config.CopilotSdkEnabled -eq $true) {
-  $packages += '@github/copilot-sdk@1.0.30'
+  $packages += '@microsoft/copilot-sdk@2.0.12'
 }
 
 Write-Host ''

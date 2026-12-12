@@ -41,3 +41,9 @@ test("durable plans summarize actual step states, including partial failure and 
   assert.equal(state("completed","needs_recovery"),"needs_recovery");
   assert.equal(state("completed","running"),"active");
 });
+
+test("ordered scheduling is opt-in and cannot be silently downgraded",()=>{
+  assert.equal(validateAssistantPlan(plan).execution,"parallel");
+  assert.equal(validateAssistantPlan({...plan,execution:"sequential"}).execution,"sequential");
+  assert.throws(()=>validateAssistantPlan({...plan,execution:"unknown"}),/execution/);
+});

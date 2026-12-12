@@ -63,3 +63,26 @@ Opt-in migration 010 extends the existing monitor with separate worker-health pr
 
 ## Signed existing SDK session discovery
 The SaaS worker may explicitly opt in via OAGENT_ENABLE_SDK_DISCOVERY=1 with the separately enabled official Claude Agent SDK and/or GitHub Copilot SDK. When idle, it publishes bounded metadata snapshots of existing local SDK sessions inside the enrolled canonical project root. The server binds resume to exact signed device/provider/session/cwd and five-minute freshness; completed O-AGENT runs remain available. Native, web and MCP directories consume the same verified records. No provider credentials or existing transcripts are copied; only O-AGENT run history is visible. Existing consumer ChatGPT/Claude browser chats remain original signed-in links or visible remote desktop. SDK listing is not proof of current authentication or free inference. No release requested.
+
+## Ordered background plans
+
+The owner API accepts an optional top-level `"execution": "sequential"` in
+`POST /v1/assistant/plan`. Use a new request ID when changing execution mode.
+Omitting this field preserves independent scheduling for existing clients.
+The Android 0.22.0 plan form uses the existing default. Ordered scheduling
+is available through the API. Check `GET /v1/assistant/plans` for execution
+mode and each run's predecessor ID.
+
+Each of the two or three read-only steps still requires individual approval.
+After approval, a worker can claim a dependent run only after the prior run
+completes successfully. Failure, denial and cancellation cancel dependent work.
+Interrupted work requires owner recovery. The scheduler does not forward model
+output to another account or change the approved prompt. Keep the private
+services and enrolled workers online. The phone may be closed after approval.
+
+## Copilot runtime upgrade
+
+Update the Windows checkout and run `INSTALL-NATIVE-AGENT-SDKS.cmd` again for
+enabled providers. Copilot now uses `@microsoft/copilot-sdk@2.0.12`. Use the
+official CLI sign-in on the trusted PC. The worker checks authentication before
+listing sessions and before a turn. A loaded SDK alone does not verify a login.

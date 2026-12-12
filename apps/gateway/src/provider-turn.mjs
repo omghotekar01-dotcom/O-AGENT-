@@ -1,10 +1,11 @@
+import {copilotOptions,startAuthenticated} from "./copilot-options.mjs";
 import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { resolve, dirname, sep } from "node:path";
 
 const RUN_TYPES = new Map([
   ["claude_agent_turn", { env: "OAGENT_ENABLE_CLAUDE_AGENT_SDK", pkg: "@anthropic-ai/claude-agent-sdk" }],
-  ["copilot_sdk_turn", { env: "OAGENT_ENABLE_COPILOT_SDK", pkg: "@github/copilot-sdk" }],
+  ["copilot_sdk_turn", { env: "OAGENT_ENABLE_COPILOT_SDK", pkg: "@microsoft/copilot-sdk" }],
 ]);
 const READ_TOOLS = new Set(["Read", "Glob", "Grep", "read_file", "glob", "grep", "view"]);
 const WRITE_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit", "Bash",
@@ -193,15 +194,11 @@ export async function runProviderTurn(task, {
     } else {
       if (typeof sdk.CopilotClient !== "function")
         throw Error("GitHub Copilot SDK has no CopilotClient API");
-      client = new sdk.CopilotClient({
-        workingDirectory: actual, useLoggedInUser: true,
-        env: safeEnv(env), logLevel: "error",
-      });
-      await client.start();
+      client = new sdk.CopilotClient(copilotOptions(actual,env));
+      await startAuthenticated(client);
       const options = {
-        workingDirectory: actual, streaming: true,
-        // managed policies are still enforced by Copilot's own runtime.
-        hooks: {
+        workingDirectory: actual, events: {streaming: true},
+        hooks: {enableRepositoryHooks:false, enableHostHooks:false, handlers: {
           onPreToolUse: async input => {
             const tool = input?.toolName;
             if (READ_TOOLS.has(tool)) {
@@ -220,8 +217,8 @@ export async function runProviderTurn(task, {
             }
             return { permissionDecision:"ask" };
           },
-        },
-        onPermissionRequest: async request => {
+        }},
+        permissions: {onRequest: async request => {
           if (request?.kind === "read") {
             const path = request.path;
             if (await safeFilePath(path))
@@ -233,7 +230,7 @@ export async function runProviderTurn(task, {
           const yes = await ask(name, request, "permissions");
           return yes ? { kind: "approve-once" }
             : { kind: "reject", feedback: "Owner denied or timed out the request" };
-        },
+        }},
       };
       sessionHandle = sessionId
         ? await client.resumeSession(sessionId, options)

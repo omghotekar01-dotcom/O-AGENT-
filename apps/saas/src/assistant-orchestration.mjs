@@ -7,6 +7,8 @@ export function validateAssistantPlan(body){
   if(!body||typeof body.requestId!=="string"||!/^[A-Za-z0-9_-]{16,128}$/.test(body.requestId)||
      !Array.isArray(body.steps)||body.steps.length<2||body.steps.length>3)
     throw httpError(400,"A reviewed plan must contain two or three steps and a request ID");
+  if(body.execution!==undefined && !["parallel","sequential"].includes(body.execution))
+    throw httpError(400,"Choose parallel or sequential execution");
   const seen=new Set();
   const steps=body.steps.map(step=>{
     if(!step||!isUUID(step.deviceId)||!KINDS.has(step.kind)||
@@ -23,15 +25,15 @@ export function validateAssistantPlan(body){
     return {deviceId:step.deviceId,kind:step.kind,cwd:step.cwd,
       prompt:step.prompt.trim(),mode:"read_only",sessionId:step.sessionId??null};
   });
-  return {requestId:body.requestId,steps};
+  return {requestId:body.requestId,steps,execution:body.execution??"parallel"};
 }
 // Called only inside withIdentity's single transaction. Any invalid or stale
 // step rolls back the whole plan. Independent human approvals remain mandatory.
 export async function createAssistantPlan(client,tenantId,identity,body,{create=createRun}={}){
-  const {requestId,steps}=validateAssistantPlan(body);
+  const {requestId,steps,execution}=validateAssistantPlan(body);
   const key=createHash("sha256").update(JSON.stringify([identity.issuer,identity.subject,requestId])).digest("hex");
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["oagent.tenant.runquota:"+tenantId]);
-  const hash=createHash("sha256").update(JSON.stringify(steps)).digest("hex");
+  const hash=createHash("sha256").update(JSON.stringify(execution==="parallel"?steps:{steps,execution})).digest("hex");
   const prior=await client.query("SELECT id,plan_hash,run_ids FROM assistant_plans WHERE request_key=$1",[key]);
   if(prior.rows[0]){
     const row=prior.rows[0];
@@ -41,18 +43,24 @@ export async function createAssistantPlan(client,tenantId,identity,body,{create=
       const run=await runDetail(client,id);
       runs.push({runId:id,status:run.status,reused:true});
     }
-    return {planId:row.id,runs,requiresIndependentApprovals:true,reused:true};
+    return {planId:row.id,runs,execution,requiresIndependentApprovals:true,reused:true};
   }
   const runs=[];
   for(let index=0;index<steps.length;index++){
     const result=await create(client,tenantId,identity.subject,steps[index],"plan_"+key+"_"+index,{ownerInitiated:false});
+    if(execution==="sequential" && index>0){
+      const linked=await client.query(
+        "UPDATE runs SET predecessor_id=$1 WHERE id=$2 AND tenant_id=$3 AND status='waiting_for_approval' AND predecessor_id IS NULL",
+        [runs[index-1].runId,result.runId,tenantId]);
+      if(linked.rowCount!==1)throw httpError(409,"Unable to link plan steps safely");
+    }
     runs.push(result);
   }
   const id=randomUUID();
   await client.query("INSERT INTO assistant_plans(id,tenant_id,issuer,subject,request_key,plan_hash,run_ids) VALUES($1,$2,$3,$4,$5,$6,$7)",
     [id,tenantId,identity.issuer,identity.subject,key,hash,runs.map(r=>r.runId)]);
   await audit(client,tenantId,identity.subject,"assistant_plan.created",id,{count:runs.length});
-  return {planId:id,runs,requiresIndependentApprovals:true,reused:false};
+  return {planId:id,runs,execution,requiresIndependentApprovals:true,reused:false};
 }
 export function assistantPlanState(runs){
   if(!runs.length)return "unknown";
@@ -68,11 +76,11 @@ export async function listAssistantPlans(client){
   const {rows}=await client.query("SELECT id,run_ids,created_at FROM assistant_plans ORDER BY created_at DESC,id LIMIT 30");
   if(!rows.length)return [];
   const ids=[...new Set(rows.flatMap(r=>r.run_ids))];
-  const data=await client.query("SELECT id,kind,status,cwd,device_id,updated_at FROM runs WHERE id=ANY($1::uuid[])",[ids]);
+  const data=await client.query("SELECT id,kind,status,cwd,device_id,updated_at,predecessor_id FROM runs WHERE id=ANY($1::uuid[])",[ids]);
   const map=new Map(data.rows.map(r=>[r.id,r]));
   return rows.map(p=>{
     const runs=p.run_ids.map(id=>map.get(id)??{id,status:"unavailable"});
-    return {id:p.id,created_at:p.created_at,runs,status:assistantPlanState(runs)};
+    return {id:p.id,created_at:p.created_at,runs,execution:runs.some(r=>r.predecessor_id)?"sequential":"parallel",status:assistantPlanState(runs)};
   });
 }
 export async function assistantMonitor(client){

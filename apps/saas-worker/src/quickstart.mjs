@@ -22,7 +22,7 @@ export async function providerEnvironment(env,load=name=>import(name),print=cons
   const result={...env};
   for(const [flag,name,entry,label] of [
     ["OAGENT_ENABLE_CLAUDE_AGENT_SDK","@anthropic-ai/claude-agent-sdk","query","Claude"],
-    ["OAGENT_ENABLE_COPILOT_SDK","@github/copilot-sdk","CopilotClient","Copilot"],
+    ["OAGENT_ENABLE_COPILOT_SDK","@microsoft/copilot-sdk","CopilotClient","Copilot"],
   ]){
     if(env[flag]!=="1")continue;
     try{

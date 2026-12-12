@@ -24,6 +24,7 @@ test("official SDK listing is scoped to enrolled root and omits secrets", async 
     }:{CopilotClient:class {
       constructor(options){clientOptions=options;}
       async start(){}
+    async getAuthStatus(){return {isAuthenticated:true};}
       async listSessions(){return [
         {sessionId:"copilot-session-1234",context:{cwd:"/work/app"},
           summary:"Repair",modifiedTime:new Date("2026-11-14T02:00:00Z")},
@@ -36,7 +37,7 @@ test("official SDK listing is scoped to enrolled root and omits secrets", async 
   assert.equal(data.sessions[1].kind,"copilot_sdk_turn");
   assert.equal(data.sessions[1].modifiedAt,"2026-11-14T02:00:00.000Z");
   assert.equal(stopCount,1);
-  assert.equal(clientOptions.env.OAGENT_WORKER_TOKEN,undefined);
+  assert.equal(clientOptions.runtime.env.OAGENT_WORKER_TOKEN,undefined);
   assert.doesNotMatch(JSON.stringify(data),/PRIVATE|private-worker-secret/);
   assert.equal(data.states.claude_agent_turn,"metadata_available");
   assert.equal(data.states.copilot_sdk_turn,"metadata_available");

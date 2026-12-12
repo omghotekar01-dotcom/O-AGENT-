@@ -362,7 +362,7 @@ export async function claimRun(client,tenantId,deviceId) {
     "SELECT id FROM runs WHERE device_id=$1 AND status IN ('running','waiting_for_tool') LIMIT 1",[deviceId]);
   if(active.rowCount)return {run:null,reason:"active_run"};
   const {rows}=await client.query(
-    "SELECT id,kind,mode,prompt,cwd,session_id FROM runs WHERE device_id=$1 AND status='queued' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1",
+    "SELECT id,kind,mode,prompt,cwd,session_id FROM runs candidate WHERE device_id=$1 AND status='queued' AND (predecessor_id IS NULL OR EXISTS (SELECT 1 FROM runs prior WHERE prior.id=candidate.predecessor_id AND prior.tenant_id=candidate.tenant_id AND prior.status='completed')) ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1",
     [deviceId]);
   if(!rows[0])return {run:null};
   const leaseToken=randomUUID();
