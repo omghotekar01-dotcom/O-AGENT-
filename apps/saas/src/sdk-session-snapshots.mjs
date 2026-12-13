@@ -1,4 +1,5 @@
 import {httpError,isUUID} from "./operations.mjs";
+import {visibleMessages} from "./original-chats.mjs";
 import {withinRoot} from "./codex-sessions.mjs";
 const kinds=new Set(["claude_agent_turn","copilot_sdk_turn"]);
 const id=/^[A-Za-z0-9_-]{8,120}$/;
@@ -21,8 +22,8 @@ export function validateSdkSnapshot(body,root,caps){
     const modified=s.modifiedAt==null?null:new Date(s.modifiedAt);
     if(modified&&(!Number.isFinite(modified.getTime())||modified.getTime()>Date.now()+86400000))
       throw httpError(400,"Invalid SDK session time");
-    // Do not accept transcripts, credentials, remote sessions or extra fields.
-    return {kind:s.kind,sessionId:s.sessionId,cwd:s.cwd,title:s.title,modifiedAt:modified?.toISOString()??null};
+    // Keep only explicitly selected visible text fields.
+    return {messages:visibleMessages(s.messages??[],80,8000),kind:s.kind,sessionId:s.sessionId,cwd:s.cwd,title:s.title,modifiedAt:modified?.toISOString()??null};
   });
   return {kinds:body.kinds,sessions};
 }
@@ -36,8 +37,8 @@ export async function storeSdkSnapshot(client,tenantId,deviceId,body){
     await client.query("DELETE FROM sdk_session_snapshots WHERE device_id=$1 AND kind=$2",[deviceId,kind]);
   }
   for(const s of sessions){
-    await client.query("INSERT INTO sdk_session_snapshots(tenant_id,device_id,kind,session_id,cwd,title,modified_at) VALUES($1,$2,$3,$4,$5,$6,$7)",
-      [tenantId,deviceId,s.kind,s.sessionId,s.cwd,s.title,s.modifiedAt]);
+    await client.query("INSERT INTO sdk_session_snapshots(tenant_id,device_id,kind,session_id,cwd,title,modified_at,visible_messages) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb)",
+      [tenantId,deviceId,s.kind,s.sessionId,s.cwd,s.title,s.modifiedAt,JSON.stringify(s.messages)]);
   }
   return {synced:sessions.length};
 }

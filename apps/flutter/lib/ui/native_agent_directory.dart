@@ -14,13 +14,13 @@ class NativeAgentDirectory extends StatefulWidget {
   const NativeAgentDirectory({
     super.key, required this.pilot, required this.onSessions,
     required this.onDevices, required this.onLegacy,
-    this.onInbox, this.onChatGpt, this.preview = false,
+    this.onInbox, this.onArchive, this.preview = false,
   });
 
   final NativePilotController pilot;
   final VoidCallback onSessions, onDevices, onLegacy;
   final VoidCallback? onInbox;
-  final VoidCallback? onChatGpt;
+  final ValueChanged<String>? onArchive;
   final bool preview;
 
   @override
@@ -33,7 +33,7 @@ class _NativeAgentDirectoryState extends State<NativeAgentDirectory> {
   bool _includes(AgentDirectoryEntry entry) {
     if (filter == 'ready' && !entry.hasVerifiedSession) return false;
     if (filter == 'other' && entry.route != AgentRoute.legacyWorkspace &&
-        entry.route != AgentRoute.remoteDesktop) return false;
+        entry.route != AgentRoute.archive) return false;
     final term = query.trim().toLowerCase();
     return term.isEmpty ||
       (entry.name + ' ' + entry.summary + ' ' + entry.status)
@@ -60,11 +60,14 @@ class _NativeAgentDirectoryState extends State<NativeAgentDirectory> {
   }
 
   Future<void> _open(AgentDirectoryEntry agent) async {
-    if(agent.id=='chatgpt' && widget.onChatGpt!=null){
-      widget.onChatGpt!.call();
-      return;
-    }
     switch (agent.route) {
+      case AgentRoute.archive:
+        if(widget.preview||widget.onArchive==null){
+          await _showInfo('Projects & chats','Sign in to import official exports into your private workspace.');
+        }else{
+          widget.onArchive!.call(const {'chatgpt':'ChatGPT','claude_web':'Claude','gemini':'Gemini'}[agent.id]??'All');
+        }
+        return;
       case AgentRoute.sessions:
         if (widget.preview) {
           await _showInfo('Connect your private workspace',
@@ -84,7 +87,6 @@ class _NativeAgentDirectoryState extends State<NativeAgentDirectory> {
         }
         return;
       case AgentRoute.legacyWorkspace:
-      case AgentRoute.remoteDesktop:
         // Real screen control and previous projects are now an integrated
         // destination in this same app. Never open a dead warning-only tile.
         if (widget.preview) {
@@ -175,7 +177,7 @@ class _NativeAgentDirectoryState extends State<NativeAgentDirectory> {
             const SizedBox(height: 14),
             OSurface(
               tint: const Color(0xFFEFF1FC),
-              onTap: widget.onChatGpt ?? widget.onLegacy,
+              onTap: (){if(widget.onArchive==null){_showInfo('Projects & chats','Sign in to browse your private chat history.');}else{widget.onArchive!.call('All');}},
               child: const Row(children: [
                 Icon(LucideIcons.messageCircle,
                   color: OTheme.violet, size: 29),
@@ -183,11 +185,11 @@ class _NativeAgentDirectoryState extends State<NativeAgentDirectory> {
                 Expanded(child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Your ChatGPT workspace',
+                    Text('Projects & chats',
                       style: TextStyle(fontSize: 17,
                         fontWeight: FontWeight.w800, color: OTheme.ink)),
                     SizedBox(height: 4),
-                    Text('Live PC · exported history · connect API key',
+                    Text('Synced coding sessions and imported chats',
                       style: TextStyle(fontSize: 12,
                         color: OTheme.violet)),
                   ])),
@@ -213,7 +215,7 @@ class _NativeAgentDirectoryState extends State<NativeAgentDirectory> {
                   'ready': Padding(padding: EdgeInsets.symmetric(
                     horizontal: 10, vertical: 7),child: Text('Ready')),
                   'other': Padding(padding: EdgeInsets.symmetric(
-                    horizontal: 10, vertical: 7),child: Text('Remote')),
+                    horizontal: 10, vertical: 7),child: Text('Other')),
                 },
                 onValueChanged: (value) {
                   if (value != null) setState(() => filter = value);
@@ -222,7 +224,7 @@ class _NativeAgentDirectoryState extends State<NativeAgentDirectory> {
               const ['codex','claude_sdk','copilot_sdk'].contains(e.id)).toList()),
             _section('Projects & IDE', entries.where((e) =>
               const ['vscode','github','cursor'].contains(e.id)).toList()),
-            _section('AI apps on your shared screen', entries.where((e) =>
+            _section('Imported conversations', entries.where((e) =>
               const ['chatgpt','claude_web','gemini'].contains(e.id)).toList()),
             if (entries.isEmpty)
               const Padding(padding: EdgeInsets.all(25),

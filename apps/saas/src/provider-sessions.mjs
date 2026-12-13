@@ -28,14 +28,14 @@ export async function listProviderSessions(client){
   const snapshots=await listSdkSnapshots(client);
   const combined=new Map();
   const key=s=>JSON.stringify([s.deviceId,s.kind,s.sessionId,s.cwd]);
-  for(const s of snapshots)combined.set(key(s),{...s,sourceKind:"sdk_discovered",lastPrompt:s.title,preview:"Existing SDK session; history is not imported"});
+  for(const s of snapshots)combined.set(key(s),{...s,sourceKind:"sdk_discovered",lastPrompt:s.title,preview:"Existing SDK session; open to check synced messages"});
   for(const r of rows){
     const prior=combined.get(key(r));
     combined.set(key(r),{...prior,...r,sourceKind:"oagent_completed"});
   }
   return [...combined.values()].sort((a,b)=>Date.parse(b.updatedAt)-Date.parse(a.updatedAt)).slice(0,80);
 }
-export async function providerSessionHistory(client,{kind,deviceId,sessionId}){
+export async function providerSessionHistory(client,{kind,deviceId,sessionId,includeNative=false}){
   if(!SDK_KINDS.has(kind)||!isUUID(deviceId)||!SESSION_ID.test(sessionId))
     throw httpError(400,"Invalid saved SDK session");
   const {rows}=await client.query(
@@ -48,9 +48,8 @@ export async function providerSessionHistory(client,{kind,deviceId,sessionId}){
     "AND (r.session_id=$3 OR r.result->>'sessionId'=$3) "+
     "ORDER BY r.created_at DESC LIMIT 30",[deviceId,kind,sessionId]
   );
-  if(!rows.length){
-    const snapshot=await client.query("SELECT 1 FROM sdk_session_snapshots s JOIN devices d ON d.id=s.device_id WHERE s.device_id=$1 AND s.kind=$2 AND s.session_id=$3 AND d.revoked_at IS NULL AND s.synced_at>now()-interval '5 minutes' LIMIT 1",[deviceId,kind,sessionId]);
-    if(!snapshot.rowCount)throw httpError(404,"No verified SDK conversation on this worker");
-  }
-  return {turns:rows.reverse()};
+  const snapshot=await client.query("SELECT s.visible_messages,s.synced_at FROM sdk_session_snapshots s JOIN devices d ON d.id=s.device_id WHERE s.device_id=$1 AND s.kind=$2 AND s.session_id=$3 AND d.revoked_at IS NULL AND s.synced_at>now()-interval '5 minutes' LIMIT 1",[deviceId,kind,sessionId]);
+  if(!rows.length&&!snapshot.rowCount)throw httpError(404,"No verified SDK conversation on this worker");
+  if(!includeNative)return {turns:rows.reverse()};
+  return {turns:rows.reverse(),messages:snapshot.rows[0]?.visible_messages??[],syncedAt:snapshot.rows[0]?.synced_at};
 }

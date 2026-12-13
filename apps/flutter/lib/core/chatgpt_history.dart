@@ -44,7 +44,7 @@ List<ChatGptMessage> _messages(Map<String, dynamic> record) {
       chain.add(node);
       current = _string(node['parent']);
     }
-    chain.reversed.toList();
+
   }
   // Older exports do not always have a current_node field.
   final nodes = chain.isNotEmpty
@@ -59,9 +59,14 @@ List<ChatGptMessage> _messages(Map<String, dynamic> record) {
   for (final node in nodes) {
     final message = _map(node['message']);
     if (message.isEmpty) continue;
+    final metadata=_map(message['metadata']);
+    if(metadata['is_visually_hidden_from_conversation']==true ||
+       (message['recipient']!=null && message['recipient']!='all') ||
+       (message['channel']!=null && message['channel']!='final'))continue;
     final role = _string(_map(message['author'])['role']);
     if (role != 'user' && role != 'assistant') continue;
     final content = _map(message['content']);
+    if(![null,'text','multimodal_text'].contains(content['content_type']))continue;
     final parts = content['parts'];
     String body = '';
     if (parts is List) {
@@ -78,7 +83,7 @@ List<ChatGptMessage> _messages(Map<String, dynamic> record) {
   return result;
 }
 
-/// Never modifies source content or sends an imported chat to a server.
+/// Parsing is entirely local. Upload is a separate confirmed action.
 /// It is a local, read-only snapshot, not a resumable ChatGPT conversation.
 List<ChatGptConversation> parseChatGptExport(String jsonText) {
   final decoded = jsonDecode(jsonText);

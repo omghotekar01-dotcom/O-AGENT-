@@ -52,8 +52,8 @@ void main() {
     final chatgpt=list.singleWhere((x)=>x.id=='chatgpt');
     expect(chatgpt.state,AgentState.externalOnly);
     expect(chatgpt.hasVerifiedSession,false);
-    expect(chatgpt.route,AgentRoute.remoteDesktop);
-    expect(chatgpt.summary,contains('shared'));
+    expect(chatgpt.route,AgentRoute.archive);
+    expect(chatgpt.summary,contains('export'));
     expect(chatgpt.officialUrl,isNull);
   });
 

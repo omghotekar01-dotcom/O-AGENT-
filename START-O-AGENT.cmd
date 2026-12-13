@@ -27,6 +27,7 @@ if /i "%~1"=="--providers" (
   set "OAGENT_ENABLE_CLAUDE_AGENT_SDK=0"
   set "OAGENT_ENABLE_COPILOT_SDK=0"
   set "OAGENT_ENABLE_SDK_DISCOVERY=0"
+  set "OAGENT_SYNC_SDK_TEXT=0"
   choice /C NY /M "Enable Claude Agent SDK for approved work"
   if errorlevel 3 goto :end
   if errorlevel 2 set "OAGENT_ENABLE_CLAUDE_AGENT_SDK=1"
@@ -35,7 +36,13 @@ if /i "%~1"=="--providers" (
   if errorlevel 2 set "OAGENT_ENABLE_COPILOT_SDK=1"
   choice /C NY /M "Sync saved session metadata for enabled SDKs inside the trusted project"
   if errorlevel 3 goto :end
-  if errorlevel 2 set "OAGENT_ENABLE_SDK_DISCOVERY=1"
+  if errorlevel 2 (
+    set "OAGENT_ENABLE_SDK_DISCOVERY=1"
+    echo Chat text may contain private information. Only enable for your own private server.
+    choice /C NY /M "Sync recent Claude Code and Copilot user and assistant text from this project"
+    if errorlevel 3 goto :end
+    if errorlevel 2 set "OAGENT_SYNC_SDK_TEXT=1"
+  )
 )
 node "scripts\one-click-pilot.mjs"
 if errorlevel 1 (

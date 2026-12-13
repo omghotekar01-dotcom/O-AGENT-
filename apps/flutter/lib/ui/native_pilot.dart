@@ -66,9 +66,8 @@ class _NativePilotShellState extends State<NativePilotShell>{
   }
   // Retain the old provider gateway behind one integrated remote tab.
   void _legacy() => setState(() => tab = 2);
-  void _chatGpt() => Navigator.of(context).push(
-    MaterialPageRoute<void>(builder:(_) => ChatGptIntegrationScreen(
-      computer:widget.legacy,pilot:c)));
+  void _archive(String provider) => Navigator.of(context).push(
+    MaterialPageRoute<void>(builder:(_) => OriginalChats(pilot:c,initial:provider)));
   void _nativeDevices() => Navigator.of(context).push(
     CupertinoPageRoute<void>(builder: (_) => Scaffold(
       appBar: AppBar(title: const Text('Trusted computers')),
@@ -219,7 +218,7 @@ class _NativePilotShellState extends State<NativePilotShell>{
             child: const Text('RETRY'))]),
         Expanded(child: IndexedStack(index: tab, children: [
           NativeAgentDirectory(pilot: c, onLegacy: _legacy,
-            onChatGpt: _chatGpt,
+            onArchive: _archive,
             onSessions: () => setState(() => tab = 1),
             onDevices: _nativeDevices,
             onInbox: () => setState(() => tab = 3)),
@@ -387,6 +386,9 @@ class _WorkState extends State<_Work>{
       child:ListView(padding:const EdgeInsets.all(18),children:[
         const _Heading('AI sessions & prompts',
           'Resume verified agent sessions, inspect output, and send follow-ups.'),
+        ListTile(leading:const Icon(Icons.folder_open_outlined),title:const Text('Projects & chats'),
+          subtitle:const Text('Browse synced and imported conversations'),
+          onTap:()=>Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>OriginalChats(pilot:widget.c)))),
         const Text('YOUR REAL SAVED CODEX THREADS',style:TextStyle(
           color:OTheme.violet,fontWeight:FontWeight.w800)),
         const SizedBox(height:9),
@@ -430,7 +432,7 @@ class _WorkState extends State<_Work>{
         if(widget.c.providerSessions.isEmpty)
           const _Blank('No SDK-owned conversations yet',
             'Existing SDK sessions discovered on trusted workers and completed O-AGENT turns appear here. Enable SDK discovery on the PC. These are not consumer website tabs.')
-        else for(final provider in widget.c.providerSessions.take(20))...[
+        else for(final provider in widget.c.providerSessions)...[
           _Panel(child:InkWell(
             onTap:()=>Navigator.push(context,MaterialPageRoute<void>(
               builder:(_)=>NativeProviderSessionDetail(

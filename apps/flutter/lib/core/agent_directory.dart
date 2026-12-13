@@ -3,7 +3,7 @@ import 'pilot_native.dart';
 /// One truthful provider catalog across iOS and Android. A provider is
 /// "session ready" only when a *real recorded session* belongs to a
 /// currently-online, capable, non-revoked worker.
-enum AgentRoute { sessions, devices, legacyWorkspace, remoteDesktop }
+enum AgentRoute { sessions, devices, legacyWorkspace, archive }
 enum AgentState { sessionReady, workerEnabled, offline, needsSetup, separateWorkspace, externalOnly }
 
 class AgentDirectoryEntry {
@@ -146,24 +146,24 @@ List<AgentDirectoryEntry> buildAgentDirectory({
     ),
     const AgentDirectoryEntry(
       id: 'chatgpt', name: 'ChatGPT',
-      summary: 'See and interact with your own shared ChatGPT browser window via Remote. Direct chat sync is unavailable.',
-      status: 'Control through consented laptop screen',
+      summary: 'Read original ChatGPT text from an official account export. Refresh with a newer export.',
+      status: 'Import history · read only',
       state: AgentState.externalOnly,
-      route: AgentRoute.remoteDesktop,
+      route: AgentRoute.archive,
     ),
     const AgentDirectoryEntry(
       id: 'claude_web', name: 'Claude (web)',
-      summary: 'Claude.ai is accessible via shared desktop; Claude Code has its own official remote control.',
-      status: 'Consented desktop or separate Claude Code Remote',
+      summary: 'Browse Claude export messages and project labels. Claude Code syncs separately.',
+      status: 'Import history · read only',
       state: AgentState.externalOnly,
-      route: AgentRoute.remoteDesktop,
+      route: AgentRoute.archive,
     ),
     const AgentDirectoryEntry(
       id: 'gemini', name: 'Google Gemini',
-      summary: 'Interact with an already-open Gemini browser via consented laptop screen. Gemini CLI sessions need an adapter.',
-      status: 'Control through consented laptop screen',
+      summary: 'Browse supported Gemini prompt records from Takeout MyActivity.json. Replies are unavailable.',
+      status: 'Import history · read only',
       state: AgentState.externalOnly,
-      route: AgentRoute.remoteDesktop,
+      route: AgentRoute.archive,
     ),
   ];
 }

@@ -25,6 +25,7 @@ class NativeProviderSessionDetail extends StatefulWidget {
 class _NativeProviderSessionDetailState extends State<NativeProviderSessionDetail> {
   final prompt=TextEditingController();
   List<Map<String,dynamic>> history=[];
+  List<Map> native=[];
   String permissionMode='read_only';
   String? error;
   bool loading=false,submitting=false;
@@ -58,7 +59,8 @@ class _NativeProviderSessionDetailState extends State<NativeProviderSessionDetai
       final events=await widget.pilot.providerHistory(
         kind:kind,deviceId:deviceId,sessionId:sessionId);
       if(mounted)setState((){
-        history=events;
+        history=(events['turns'] as List? ?? []).whereType<Map<String,dynamic>>().toList();
+        native=(events['messages'] as List? ?? []).whereType<Map>().toList();
         error=null;
       });
     }catch(e){
@@ -123,7 +125,7 @@ class _NativeProviderSessionDetailState extends State<NativeProviderSessionDetai
             style:const TextStyle(fontSize:23,fontWeight:FontWeight.w800)),
           const SizedBox(height:7),
           const Text('A genuine SDK session from this enrolled worker. '
-            'Only completed O-AGENT turns are imported into this history.',
+            'Recent synced SDK text and completed O-AGENT work are shown separately.',
             style:TextStyle(color:Color(0xFF607078),height:1.4)),
           const SizedBox(height:16),
           _panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
@@ -136,7 +138,14 @@ class _NativeProviderSessionDetailState extends State<NativeProviderSessionDetai
             Text('Most recent run: '+_display(widget.session['updatedAt']),
               style:const TextStyle(fontSize:12,color:Color(0xFF607078))),
           ])),
-          const Text('REAL CONVERSATION HISTORY',
+          if(native.isNotEmpty)...[
+            const Text('RECENT SDK MESSAGES'),
+            for(final m in native)_panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Text(m['role']=='user'?'You':provider,style:const TextStyle(fontWeight:FontWeight.bold)),
+              SelectableText(_display(m['text'])),
+            ])),
+          ],
+          const Text('COMPLETED O-AGENT TURNS',
             style:TextStyle(fontWeight:FontWeight.w800,fontSize:12)),
           const SizedBox(height:12),
           if(loading&&history.isEmpty)const Center(
@@ -144,8 +153,8 @@ class _NativeProviderSessionDetailState extends State<NativeProviderSessionDetai
               child:CircularProgressIndicator())),
           if(error!=null)Text(error!,
             style:const TextStyle(color:Colors.red)),
-          if(!loading&&history.isEmpty)
-            _panel(const Text('No completed O-AGENT turns are stored for this session. You can request a continuation of a discovered SDK session; earlier native messages remain in the provider.')),
+          if(!loading&&history.isEmpty&&native.isEmpty)
+            _panel(const Text('No synced text yet. Enable SDK message sync on your trusted laptop and refresh.')),
           for(final turn in history)...[
             _panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
               const Text('YOU',style:TextStyle(

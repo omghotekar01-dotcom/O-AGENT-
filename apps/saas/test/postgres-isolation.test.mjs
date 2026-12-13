@@ -1,3 +1,4 @@
+import {saveChats,chatIndex,chatDetail} from "../src/original-chats.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
@@ -26,7 +27,7 @@ test("PostgreSQL enforces tenant isolation, signed device enrollment and one-tim
       const versions=await admin.query(
         "SELECT name,length(checksum) AS length FROM schema_migrations ORDER BY name");
       assert.deepEqual(versions.rows.map(x=>x.name),
-        ["001_init.sql","002_legacy_upgrade.sql","003_team_workspaces.sql","004_codex_sessions.sql","005_codex_health.sql","006_conversation_links.sql","007_assistant_memory.sql","008_assistant_monitor.sql","009_assistant_plans.sql","010_assistant_health.sql","011_sdk_session_snapshots.sql","012_ordered_runs.sql"]);
+        ["001_init.sql","002_legacy_upgrade.sql","003_team_workspaces.sql","004_codex_sessions.sql","005_codex_health.sql","006_conversation_links.sql","007_assistant_memory.sql","008_assistant_monitor.sql","009_assistant_plans.sql","010_assistant_health.sql","011_sdk_session_snapshots.sql","012_ordered_runs.sql","013_original_chats.sql"]);
       assert.ok(versions.rows.every(x=>x.length===64));
       await admin.query("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='oagent_test_runtime') THEN CREATE ROLE oagent_test_runtime LOGIN PASSWORD 'temporary-testing-password' NOSUPERUSER NOBYPASSRLS; END IF; END $$");
       await admin.query("GRANT USAGE ON SCHEMA public TO oagent_test_runtime");
@@ -181,10 +182,11 @@ test("PostgreSQL enforces tenant isolation, signed device enrollment and one-tim
           randomUUID()+"_wrongfolder")),/Saved SDK session does not belong/);
         const existingId="existing-sdk-session-123";
         await withTenant(pool,tenantA,(c,t)=>storeSdkSnapshot(c,t,device.deviceId,
-          {kinds:["claude_agent_turn"],sessions:[{kind:"claude_agent_turn",sessionId:existingId,cwd:payload.cwd,title:"Existing local project",modifiedAt:null}]}));
+          {kinds:["claude_agent_turn"],sessions:[{kind:"claude_agent_turn",sessionId:existingId,cwd:payload.cwd,title:"Existing local project",modifiedAt:null,messages:[{role:"assistant",text:"Prior answer"}]}]}));
         assert.ok((await withIdentity(pool,owner,listProviderSessions)).some(s=>s.sessionId===existingId&&s.sourceKind==="sdk_discovered"));
         assert.deepEqual(await withIdentity(pool,stranger,listProviderSessions),[]);
         assert.deepEqual(await withIdentity(pool,owner,c=>providerSessionHistory(c,{kind:"claude_agent_turn",deviceId:device.deviceId,sessionId:existingId})),{turns:[]});
+        assert.deepEqual((await withIdentity(pool,owner,c=>providerSessionHistory(c,{kind:"claude_agent_turn",deviceId:device.deviceId,sessionId:existingId,includeNative:true}))).messages,[{role:"assistant",text:"Prior answer"}]);
         const existingRun=await withIdentity(pool,owner,(c,t)=>createRun(c,t,owner.subject,{...payload,sessionId:existingId},randomUUID()+"_discovered"));
         assert.equal(existingRun.status,"waiting_for_approval");
         await withIdentity(pool,owner,(c,t)=>cancelRun(c,t,owner.subject,existingRun.runId));
@@ -213,6 +215,20 @@ test("PostgreSQL enforces tenant isolation, signed device enrollment and one-tim
           {...planRequest,steps:[{...payload,prompt:"Changed request"},planRequest.steps[1]]})),/changed steps/);
         for(const step of plan.runs)await withIdentity(pool,owner,(c,t)=>cancelRun(c,t,owner.subject,step.runId));
         assert.equal((await withIdentity(pool,owner,listAssistantPlans))[0].status,"cancelled");
+        const original={provider:"ChatGPT",id:"chat-id",project:"Alpha",title:"Plan",updatedAt:"2026-01-01",messages:[{role:"user",text:"hello"}]};
+        const upload=chat=>withIdentity(pool,owner,(c,t)=>saveChats(c,t,owner,{chats:[chat]}));
+        await upload(original);
+        await upload({...original,title:"New",updatedAt:"2026-02-01"});
+        assert.equal((await upload(original)).saved,0);
+        const archived=await withIdentity(pool,owner,c=>chatIndex(c));
+        assert.equal(archived.chats.length,1);
+        assert.equal(archived.chats[0].title,"New");
+        const chatId=archived.chats[0].id;
+        assert.deepEqual((await withIdentity(pool,owner,c=>chatDetail(c,chatId))).messages,original.messages);
+        await assert.rejects(withIdentity(pool,stranger,c=>chatDetail(c,chatId)),/unavailable/);
+        await assert.rejects(upload({...original,messages:[{role:"system",text:"secret"}]}),/role/);
+        await withIdentity(pool,owner,c=>chatDetail(c,chatId,true));
+        assert.equal((await withIdentity(pool,owner,c=>chatIndex(c))).chats.length,0);
         const bookmark={provider:"chatgpt",title:"Project discussion",project:"Test",url:"https://chatgpt.com/c/11111111-1111-4111-8111-111111111111"};
         const saved=await withIdentity(pool,owner,(c,t)=>saveConversationLink(c,t,owner.subject,bookmark));
         const duplicate=await withIdentity(pool,owner,(c,t)=>saveConversationLink(c,t,owner.subject,bookmark));

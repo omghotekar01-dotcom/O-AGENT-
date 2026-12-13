@@ -149,7 +149,7 @@ Future<Map<String, dynamic>> securePilotRequest(Uri url, String method,
     }
     if (body != null) {
       req.headers.contentType = ContentType.json;
-      req.write(jsonEncode(body));
+      req.add(utf8.encode(jsonEncode(body)));
     }
     final response = await req.close().timeout(const Duration(seconds: 20));
     final raw = await utf8.decoder.bind(response).join();
@@ -506,7 +506,25 @@ class NativePilotController extends ChangeNotifier with WidgetsBindingObserver {
       syncing = false; notifyListeners();
     }
   }
-  Future<List<Map<String,dynamic>>> providerHistory({
+  Future<List<Map<String,dynamic>>> originalChats() async {
+    final scope=sessionScope;
+    final rows=<Map<String,dynamic>>[];
+    String? cursor;
+    do {
+      final page=await _api('/v1/original-chats'+(cursor==null?'':'?after=$cursor'));
+      if(scope!=sessionScope)throw const PilotFailure('Workspace changed.');
+      rows.addAll(_items(page,'chats'));
+      cursor=page['next'] as String?;
+    } while(cursor!=null);
+    return rows;
+  }
+  Future<Map<String,dynamic>> originalChat(String id,{bool remove=false}) =>
+      _api('/v1/original-chats/'+Uri.encodeComponent(id),method:remove?'DELETE':'GET');
+  Future<int> importChats(List<Map<String,dynamic>> chats) async {
+    final result=await _api('/v1/original-chats',method:'POST',body:{'chats':chats});
+    return result['saved'] as int;
+  }
+  Future<Map<String,dynamic>> providerHistory({
     required String kind, required String deviceId,
     required String sessionId,
   }) async {
@@ -519,7 +537,7 @@ class NativePilotController extends ChangeNotifier with WidgetsBindingObserver {
       Uri.encodeComponent(sessionId) + '?deviceId=' +
       Uri.encodeQueryComponent(deviceId);
     final result=await _api(path);
-    return _items(result,'turns');
+    return result;
   }
   Future<Map<String, dynamic>> runDetail(String id) =>
     _api('/v1/runs/' + Uri.encodeComponent(id));

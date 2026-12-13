@@ -25,7 +25,7 @@ void main(){
     await tester.enterText(find.byType(CupertinoSearchTextField),'ChatGPT');
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('agent-chatgpt')),findsOneWidget);
-    expect(find.textContaining('Control through consented laptop screen'),findsWidgets);
+    expect(find.textContaining('Import history'),findsWidgets);
     expect(find.text('OpenAI Codex CLI / IDE'),findsNothing);
     expect(tester.takeException(),isNull);
   });
