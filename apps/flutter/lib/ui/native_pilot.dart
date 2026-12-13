@@ -1210,10 +1210,8 @@ class _More extends StatelessWidget {
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 24, vertical: 14),
             child: Text(
-              'Provider authorizations remain separate. This release does '
-              'not import ChatGPT or Claude website conversations, or '
-              'allow arbitrary VS Code window control. In-app provider '
-              'credential setup is still an outstanding product milestone.',
+              'Open Projects & chats to import personal ChatGPT and Claude exports. '
+              'These copies are read only. Coding agents sync from your authorized worker.',
               style: TextStyle(fontSize: 12, height: 1.5,
                 color: Color(0xFF6A7983))),
           ),

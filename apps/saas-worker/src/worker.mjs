@@ -102,7 +102,7 @@ export class SignedCloudWorker {
       catch{this.localReady=false;console.warn("Local AI unavailable; not advertising local model capability.");}
     }
     await this.api("/v1/device/capabilities",
-      {body:{capabilities:supported(this.env,this.localReady),workspaceRoot:enrolledRoot}});
+      {body:{capabilities:supported(this.env,this.localReady),workspaceRoot:enrolledRoot,resetHistory:true}});
   }
   async execute(run){
     if(!run?.id||!run.leaseToken)throw fail("Missing server-issued run lease");

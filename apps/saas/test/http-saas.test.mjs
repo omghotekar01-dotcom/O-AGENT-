@@ -60,6 +60,20 @@ test("real HTTP + PostgreSQL: OIDC owner, exact fingerprint pairing, signed work
     assert.equal(health.status,200);
     const missing=await request("/v1/devices");
     assert.equal(missing.status,401);
+    const route="/v1/original-chats",ownerAccess={token:"owner-user"};
+    assert.equal((await request(route)).status,401);
+    const record={id:"example",provider:"Claude",project:"Private",title:"Notes",
+      messages:[{role:"assistant",text:"Résumé नमस्कार"}]};
+    const imported=await request(route,{...ownerAccess,method:"POST",body:{chats:[record]}});
+    assert.equal(imported.data.saved,1);
+    const index=(await request(route,ownerAccess)).data.chats;
+    assert.equal(index.length,1);
+    assert.equal(index[0].messages,undefined);
+    const selected=route+"/"+index[0].id;
+    assert.equal((await request(selected,{token:"other-user"})).status,404);
+    assert.deepEqual((await request(selected,ownerAccess)).data.messages,record.messages);
+    assert.equal((await request(selected,{...ownerAccess,method:"DELETE"})).status,200);
+    assert.equal((await request(selected,ownerAccess)).status,404);
     const metadata=await request("/.well-known/oauth-protected-resource");
     assert.equal(metadata.status,200);
     assert.equal(metadata.data.resource,url+"/mcp");

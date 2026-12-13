@@ -35,5 +35,5 @@ export async function sessionDirectory(client,{now=Date.now()}={}){
     // A heartbeat plus capability is not proof of a live provider login.
     authenticationVerified:false,
   }));
-  return {sessions,providers,externalConsumerChats:"manual_link_only"};
+  return {sessions,providers,externalConsumerChats:"owner_export_import_and_links"};
 }

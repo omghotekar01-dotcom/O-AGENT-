@@ -105,10 +105,11 @@ export async function revokeDevice(client,tenantId,subject,id) {
   await client.query(
     "UPDATE approvals SET status='denied',decided_at=now(),decided_by=$1 WHERE device_id=$2 AND status='pending'",
     [subject,id]);
+  await client.query("DELETE FROM sdk_session_snapshots WHERE device_id=$1",[id]);
   await audit(client,tenantId,subject,"device.revoked",id);
   return {revoked:true};
 }
-export async function updateCapabilities(client,tenantId,deviceId,requested,workspaceRoot=null) {
+export async function updateCapabilities(client,tenantId,deviceId,requested,workspaceRoot=null,resetHistory=false) {
   if(!Array.isArray(requested)||requested.length>8||
       requested.some(x=>!RUN_KINDS.has(x)))
     throw httpError(400,"Invalid supported capabilities");
@@ -122,6 +123,7 @@ export async function updateCapabilities(client,tenantId,deviceId,requested,work
     "UPDATE devices SET capabilities=$1::jsonb,workspace_root=$2,last_seen_at=now() WHERE id=$3 AND revoked_at IS NULL RETURNING id",
     [JSON.stringify(capabilities),workspaceRoot,deviceId]);
   if(!result.rowCount)throw httpError(403,"Device revoked");
+  if(resetHistory===true)await client.query("DELETE FROM sdk_session_snapshots WHERE device_id=$1",[deviceId]);
   await audit(client,tenantId,deviceId,"device.capabilities",deviceId,{capabilities});
   return {capabilities};
 }

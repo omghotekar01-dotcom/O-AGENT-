@@ -1,3 +1,5 @@
+> Current native chat sync and owner imports are described in [Projects & chats](PROJECTS_AND_CHATS.md). Earlier milestones below describe previous builds.
+
 # O-AGENT universal AI operations — product direction (2026-12-05)
 
 This extends the existing agent-first product contract; it is not a statement of completed functionality.

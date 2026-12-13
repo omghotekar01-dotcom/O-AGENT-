@@ -524,7 +524,10 @@ class NativePilotController extends ChangeNotifier with WidgetsBindingObserver {
     final result=await _api('/v1/original-chats',method:'POST',body:{'chats':chats});
     return result['saved'] as int;
   }
-  Future<Map<String,dynamic>> providerHistory({
+  Future<List<Map<String,dynamic>>> providerHistory({
+    required String kind, required String deviceId, required String sessionId,
+  }) async => _items(await providerTranscript(kind:kind,deviceId:deviceId,sessionId:sessionId),'turns');
+  Future<Map<String,dynamic>> providerTranscript({
     required String kind, required String deviceId,
     required String sessionId,
   }) async {

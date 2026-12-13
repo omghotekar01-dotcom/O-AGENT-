@@ -20,6 +20,7 @@ class _OriginalChatsState extends State<OriginalChats> {
   List<RecordMap> saved=[];
   String query='',project='',notice='';
   bool busy=false;
+  String inChat='';
   int generation=0;
   RecordMap? opened;
   Timer? timer;
@@ -29,12 +30,25 @@ class _OriginalChatsState extends State<OriginalChats> {
     widget.pilot.addListener(_changed);
     _refresh();
     timer=Timer.periodic(const Duration(seconds:30),(_){
-      if(active&&!busy&&WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed) _refresh();
+      if(active&&!busy&&WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed){
+        final row=opened;
+        if(row==null){
+          _refresh();
+        }else if(row['source']=='sdk'){
+          _open(row);
+        }
+      }
     });
   }
   void _changed(){
     if(!mounted)return;
-    setState((){if(!active){saved=[];opened=null;}});
+    setState((){
+      if(!active){saved=[];opened=null;return;}
+      final current=opened;
+      if(current?['source']=='worker'){
+        opened=records.where((r)=>r['source']=='worker'&&r['deviceId']==current?['deviceId']&&r['sessionId']==current?['sessionId']).firstOrNull;
+      }
+    });
   }
   @override void dispose(){
     timer?.cancel();
@@ -113,17 +127,17 @@ class _OriginalChatsState extends State<OriginalChats> {
   ];
   Future<void> _open(RecordMap row)async{
     if(busy||!active)return;
-    generation++;
+    final token=++generation;
     setState((){busy=true;notice='';});
     try{
       var item=row;
       if(row['source']=='sdk'){
-        final result=await widget.pilot.providerHistory(kind:row['kind'],deviceId:row['deviceId'],sessionId:row['sessionId']);
+        final result=await widget.pilot.providerTranscript(kind:row['kind'],deviceId:row['deviceId'],sessionId:row['sessionId']);
         item={...row,...result};
       }else if(row['source']==null){
         item={...row,...await widget.pilot.originalChat(row['id'])};
       }
-      if(active)setState(()=>opened=item);
+      if(active&&generation==token)setState(()=>opened=item);
     }catch(_){
       if(active)setState(()=>notice='Conversation unavailable. Refresh the list and try again.');
     }finally{if(active)setState(()=>busy=false);}
@@ -143,8 +157,9 @@ class _OriginalChatsState extends State<OriginalChats> {
   }
   Widget _detail(RecordMap item){
     final messages=(item['messages'] as List? ?? []).whereType<Map>().toList();
+    final matches=messages.where((m)=>m['text'].toString().toLowerCase().contains(inChat));
     final turns=(item['turns'] as List? ?? []).whereType<Map>();
-    return Scaffold(appBar:AppBar(leading:BackButton(onPressed:()=>setState(()=>opened=null)),
+    return Scaffold(appBar:AppBar(leading:BackButton(onPressed:()=>setState((){generation++;opened=null;inChat='';})),
       title:Text(item['title']??'Conversation'),actions:[
         IconButton(icon:const Icon(Icons.refresh),onPressed:busy?null:()=>_open(item)),
         if(item['source']==null)IconButton(tooltip:'Remove copy',icon:const Icon(Icons.delete_outline),onPressed:()=>_delete(item)),
@@ -154,7 +169,10 @@ class _OriginalChatsState extends State<OriginalChats> {
         const SizedBox(height:12),
         Text(item['source']==null?'Imported snapshot · read only':'Recent synced text · use Sessions to continue'),
         if(messages.isEmpty)const Text('No native text available. Check message sync consent on the laptop.'),
-        for(final m in messages)_bubble(m['role']=='user'?'You':item['provider'],m['text']),
+        if(messages.isNotEmpty)TextField(decoration:const InputDecoration(hintText:'Find in original messages',prefixIcon:Icon(Icons.search)),
+          onChanged:(value)=>setState(()=>inChat=value.toLowerCase())),
+        if(messages.isNotEmpty&&matches.isEmpty)const Text('No matching messages'),
+        for(final m in matches)_bubble(m['role']=='user'?'You':item['provider'],m['text']),
         if(turns.isNotEmpty)const Text('Completed O-AGENT turns'),
         for(final t in turns)...[_bubble('You',t['prompt']),_bubble('Agent',t['response'])],
       ]));

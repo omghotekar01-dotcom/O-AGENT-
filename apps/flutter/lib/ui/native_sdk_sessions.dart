@@ -56,7 +56,7 @@ class _NativeProviderSessionDetailState extends State<NativeProviderSessionDetai
     if(loading)return;
     if(mounted)setState(()=>loading=true);
     try{
-      final events=await widget.pilot.providerHistory(
+      final events=await widget.pilot.providerTranscript(
         kind:kind,deviceId:deviceId,sessionId:sessionId);
       if(mounted)setState((){
         history=(events['turns'] as List? ?? []).whereType<Map<String,dynamic>>().toList();
