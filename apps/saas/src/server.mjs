@@ -127,8 +127,14 @@ export function makeSaasServer({config,pool,authenticate,now=()=>Date.now()}){
           scopes_supported:["oagent-read","oagent-operate"],
           bearer_methods_supported:["header"],
         });
-      if(parsed.search&&!/^\/v1\/runs\/[0-9a-f-]{36}\/events$/i.test(path))
-        throw httpError(400,"Unexpected query parameters");
+      if(parsed.search){
+        const allowed=path==="/v1/original-chats"||/^\/v1\/runs\/[0-9a-f-]{36}\/events$/i.test(path)
+          ?"after":/^\/v1\/provider-sessions\/(claude_agent_turn|copilot_sdk_turn)\/[A-Za-z0-9_-]{8,120}$/.test(path)
+          ?"deviceId":null;
+        const keys=[...parsed.searchParams.keys()];
+        if(method!=="GET"||!allowed||keys.length!==1||keys[0]!==allowed)
+          throw httpError(400,"Unexpected query parameters");
+      }
       if(path==="/mcp"){
         if(!["GET","POST","DELETE"].includes(method))
           throw httpError(405,"Unsupported MCP method");
@@ -191,7 +197,7 @@ export function makeSaasServer({config,pool,authenticate,now=()=>Date.now()}){
         // signature + short timestamp + database-backed replay nonce.
         if(!["POST","GET"].includes(method))throw httpError(405,"Invalid worker method");
         const raw=method==="POST"?await bytes(req,
-          path==="/v1/device/sdk-sessions"?2000000:path==="/v1/device/sessions"?80000:20000):Buffer.alloc(0);
+          path==="/v1/device/sdk-sessions"?2000000:path==="/v1/device/sessions"?1800000:20000):Buffer.alloc(0);
         if(method==="POST")assertJson(req);
         const device=await verifyDeviceHeaders(pool,{
           headers:req.headers,method,path,rawBody:raw,now});

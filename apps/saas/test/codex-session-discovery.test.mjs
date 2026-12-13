@@ -41,7 +41,7 @@ test("historical messages contain only bounded user and assistant text",
     ]}]});
     assert.equal(messages.length,2);
     assert.deepEqual(messages.map(m=>m.role),["user","assistant"]);
-    assert.equal(messages[1].text.length,600);
+    assert.equal(messages[1].text.length,1400);
     assert.ok(!JSON.stringify(messages).includes("PRIVATE REASONING"));
   });
 test("Codex app-server discovery only sends list/read RPC and never starts work",

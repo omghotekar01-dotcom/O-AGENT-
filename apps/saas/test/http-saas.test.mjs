@@ -69,11 +69,23 @@ test("real HTTP + PostgreSQL: OIDC owner, exact fingerprint pairing, signed work
     const index=(await request(route,ownerAccess)).data.chats;
     assert.equal(index.length,1);
     assert.equal(index[0].messages,undefined);
+    assert.deepEqual((await request(route+"?after="+index[0].id,ownerAccess)).data.chats,[]);
+    assert.equal((await request(route+"?after="+index[0].id+"&bad=1",ownerAccess)).status,400);
     const selected=route+"/"+index[0].id;
     assert.equal((await request(selected,{token:"other-user"})).status,404);
     assert.deepEqual((await request(selected,ownerAccess)).data.messages,record.messages);
     assert.equal((await request(selected,{...ownerAccess,method:"DELETE"})).status,200);
     assert.equal((await request(selected,ownerAccess)).status,404);
+    for(let i=0;i<=5;i++){
+      const chats=Array.from({length:i===5?1:100},(_,n)=>({...record,id:"page-"+(i*100+n)}));
+      assert.equal((await request(route,{...ownerAccess,method:"POST",body:{chats}})).data.saved,chats.length);
+    }
+    const page1=(await request(route,ownerAccess)).data;
+    assert.equal(page1.chats.length,500);
+    const page2=(await request(route+"?after="+page1.next,ownerAccess)).data;
+    assert.equal(page2.chats.length,1);
+    assert.equal(page2.next,null);
+    assert.equal(new Set([...page1.chats,...page2.chats].map(r=>r.id)).size,501);
     const metadata=await request("/.well-known/oauth-protected-resource");
     assert.equal(metadata.status,200);
     assert.equal(metadata.data.resource,url+"/mcp");
@@ -127,6 +139,18 @@ test("real HTTP + PostgreSQL: OIDC owner, exact fingerprint pairing, signed work
         ...(method==="POST"?{body:raw}:{})});
       return {status:response.status,data:await response.json()};
     }
+    const sdkCaps={capabilities:["claude_agent_turn"],workspaceRoot:"/trusted/oagent/project"};
+    await signed("/v1/device/capabilities",sdkCaps);
+    const sdkRecord={kind:"claude_agent_turn",sessionId:"sdk-test-123",cwd:sdkCaps.workspaceRoot,
+      title:"Saved history",messages:[{role:"assistant",text:"Original response"}]};
+    const sdkUpload=await signed("/v1/device/sdk-sessions",{kinds:[sdkRecord.kind],sessions:[sdkRecord]});
+    assert.equal(sdkUpload.status,200);
+    const historyPath="/v1/provider-sessions/claude_agent_turn/sdk-test-123?deviceId="+deviceId;
+    assert.equal((await request(historyPath+"&deviceId="+deviceId,ownerAccess)).status,400);
+    assert.deepEqual((await request(historyPath,ownerAccess)).data.messages,sdkRecord.messages);
+    assert.equal((await request(historyPath,{token:"other-user"})).status,404);
+    await signed("/v1/device/capabilities",{...sdkCaps,resetHistory:true});
+    assert.equal((await request(historyPath,ownerAccess)).status,404);
     const caps=await signed("/v1/device/capabilities",
       {capabilities:["workspace_inventory","codex_cli_turn"],workspaceRoot:"/trusted/oagent/project"});
     assert.equal(caps.status,200);
@@ -144,6 +168,9 @@ test("real HTTP + PostgreSQL: OIDC owner, exact fingerprint pairing, signed work
     const malicious=await signed("/v1/device/sessions",{
       sessions:[{...savedSession,cwd:"/private/another-company"}]});
     assert.equal(malicious.status,400,JSON.stringify(malicious.data));
+    const unicodeSnapshot=Array.from({length:10},(_,i)=>({...savedSession,
+      sessionId:"unicode-session-"+i,messages:Array.from({length:20},()=>({role:"user",text:"म".repeat(1400)}))}));
+    assert.equal((await signed("/v1/device/sessions",{sessions:unicodeSnapshot})).status,200);
     const published=await signed("/v1/device/sessions",{
       sessions:[savedSession]});
     assert.equal(published.status,200,JSON.stringify(published.data));
