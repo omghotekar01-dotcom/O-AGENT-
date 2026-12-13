@@ -1,24 +1,25 @@
 import 'package:flutter/cupertino.dart';
+import 'orbit.dart';
 import 'package:flutter/material.dart';
 
 /// A small original, cross-platform iOS-inspired UI language for O-AGENT.
 /// Uses semantic text and theme colors rather than copying a template's assets.
 class OVisual {
-  static const primary = Color(0xFF1B5966);
-  static const ink = Color(0xFF20323D);
-  static const secondary = Color(0xFF6F858F);
+  static const primary = Color(0xFF414ED6);
+  static const ink = Color(0xFF141D3A);
+  static const secondary = Color(0xFF596684);
   static const mint = Color(0xFF218566);
   static const gold = Color(0xFF9B641C);
   static const rose = Color(0xFFB54F59);
 
   static Color canvas(BuildContext context) =>
     Theme.of(context).brightness == Brightness.dark
-      ? const Color(0xFF101F29) : const Color(0xFFF7F9FB);
+      ? const Color(0xFF10162B) : const Color(0xFFF3F5FC);
   static Color surface(BuildContext context) =>
     Theme.of(context).colorScheme.surface;
   static Color border(BuildContext context) =>
     Theme.of(context).brightness == Brightness.dark
-      ? const Color(0xFF374852) : const Color(0xFFDCE6E9);
+      ? const Color(0xFF374852) : const Color(0xFFDFE4F3);
   static Color label(BuildContext context) =>
     Theme.of(context).colorScheme.onSurface;
   static Color muted(BuildContext context) =>
@@ -50,16 +51,15 @@ class OSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     final box = DecoratedBox(decoration: BoxDecoration(
       color: tint ?? OVisual.surface(context),
-      borderRadius: BorderRadius.circular(15),
+      borderRadius: BorderRadius.circular(22),
       border: Border.all(color: OVisual.border(context)),
       boxShadow: Theme.of(context).brightness == Brightness.light ? const [
-        BoxShadow(color: Color(0x050A2630), blurRadius: 12, offset: Offset(0, 3)),
+        BoxShadow(color: Color(0x0C243C85), blurRadius: 18, offset: Offset(0, 6)),
       ] : [],
     ), child: Padding(padding: padding, child: child));
     if (onTap == null) return box;
-    return Material(color: Colors.transparent,
-      child: InkWell(onTap: onTap, borderRadius: BorderRadius.circular(23),
-        child: box));
+    return CupertinoButton(padding: EdgeInsets.zero, pressedOpacity: .68,
+      onPressed: onTap, child: DefaultTextStyle(style:Theme.of(context).textTheme.bodyMedium!,child:box));
   }
 }
 class OScreenTitle extends StatelessWidget {
@@ -67,20 +67,7 @@ class OScreenTitle extends StatelessWidget {
     required this.title, required this.subtitle});
   final String eyebrow, title, subtitle;
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(eyebrow.toUpperCase(), style: const TextStyle(
-        color: OVisual.primary, fontWeight: FontWeight.w800,
-        letterSpacing: 1.7, fontSize: 11)),
-      const SizedBox(height: 9),
-      Text(title, style: TextStyle(color: OVisual.label(context),
-        fontWeight: FontWeight.w800, fontSize: 31, height: 1.13,
-        letterSpacing: -0.9)),
-      const SizedBox(height: 9),
-      Text(subtitle, style: TextStyle(
-        color: OVisual.muted(context), fontSize: 13, height: 1.48)),
-    ],
-  );
+  Widget build(BuildContext context) => OrbitHeader(title,subtitle,label:eyebrow);
 }
 class OSectionTitle extends StatelessWidget {
   const OSectionTitle(this.title, {super.key, this.action, this.onAction});
@@ -134,9 +121,11 @@ class OIconTile extends StatelessWidget {
     onTap: onTap,
     child: Row(children: [
       Container(width: 45, height: 45,
-        decoration: BoxDecoration(color: color.withValues(alpha: .09),
+        decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft,end: Alignment.bottomRight,
+          colors:[Color.lerp(color,Colors.white,.24)!,color]),
+          boxShadow:[BoxShadow(color:color.withValues(alpha:.18),blurRadius:9,offset:const Offset(0,4))],
           borderRadius: BorderRadius.circular(14)),
-        child: Icon(icon, size: 22, color: color)),
+        child: Icon(icon, size: 22, color: Colors.white)),
       const SizedBox(width: 13),
       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start,
         children: [

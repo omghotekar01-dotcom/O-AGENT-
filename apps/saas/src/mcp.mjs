@@ -1,3 +1,4 @@
+import {shareSchema,shareMessages} from "./original-chats.mjs";
 import {createMcpHandler,McpServer} from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import {withIdentity} from "./store.mjs";
@@ -9,7 +10,7 @@ import {notifyTenant} from "./push.mjs";
 
 const content=result=>({content:[{type:"text",text:JSON.stringify(result)}]});
 /** Official MCP v2 stateless handler; app verifies OIDC + Origin before entry.
- * The write tool only creates a pending human-approval request.
+ * Run requests require approval. Message sharing writes only to owner history.
  * There is deliberately NO MCP approve, shell, file-write or provider cookie tool.
  */
 export function createMcp({pool,config}){
@@ -19,6 +20,14 @@ export function createMcp({pool,config}){
       scopes:new Set(authInfo?.scopes||[])};
     const workspace=z.string().uuid().optional().describe("Authorized O-AGENT workspace ID. Omit only for your personal workspace.");
     const scoped=(fn,requiredRole="viewer",workspaceId=null)=>withIdentity(pool,identity,fn,{requiredRole,workspaceId});
+    server.registerTool("oagent_share_messages",{
+      description:"Only on explicit user request, save selected visible user/assistant messages verbatim to the owner's private Projects & chats. Never send hidden context, credentials or unselected history. Reuse conversationKey, project and title for later batches.",
+      inputSchema:shareSchema.extend({workspaceId:workspace}),
+    },async({workspaceId,...batch})=>{
+      if(!identity.scopes.has("oagent-operate"))
+        return {isError:true,content:[{type:"text",text:"Write scope required"}]};
+      return content(await scoped((c,t)=>shareMessages(c,t,identity,batch),"owner",workspaceId));
+    });
     server.registerTool("oagent_list_workspaces",{
       description:"Discover your authorized workspace IDs and roles; use the same workspaceId as the mobile/web client for all subsequent tools.",
       inputSchema:z.object({}),

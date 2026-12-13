@@ -76,6 +76,21 @@ test("real HTTP + PostgreSQL: OIDC owner, exact fingerprint pairing, signed work
     assert.deepEqual((await request(selected,ownerAccess)).data.messages,record.messages);
     assert.equal((await request(selected,{...ownerAccess,method:"DELETE"})).status,200);
     assert.equal((await request(selected,ownerAccess)).status,404);
+    const batch={provider:"Claude",conversationKey:"example",project:"Private",title:"Notes",
+      eventId:"first",messages:record.messages};
+    const receipt=await mcp("oagent_share_messages",batch);
+    assert.equal(receipt.saved,1);
+    assert.equal(receipt.messages,undefined);
+    const share=body=>request(route+"/share",{...ownerAccess,method:"POST",body});
+    const next={...batch,eventId:"second",messages:[{role:"user",text:"Follow up"}]};
+    const results=await Promise.all([share(next),share(next)]);
+    assert.deepEqual(results.map(r=>r.data.saved).sort(),[0,1]);
+    assert.equal((await share({...next,eventId:"first"})).status,409);
+    assert.equal((await share({...next,messages:[{role:"system",text:"hidden"}]})).status,400);
+    const shared=route+"/"+receipt.id;
+    assert.equal((await request(shared,{token:"other-user"})).status,404);
+    assert.deepEqual((await request(shared,ownerAccess)).data.messages.map(m=>m.text),["Résumé नमस्कार","Follow up"]);
+    assert.equal((await request(shared,{...ownerAccess,method:"DELETE"})).status,200);
     for(let i=0;i<=5;i++){
       const chats=Array.from({length:i===5?1:100},(_,n)=>({...record,id:"page-"+(i*100+n)}));
       assert.equal((await request(route,{...ownerAccess,method:"POST",body:{chats}})).data.saved,chats.length);

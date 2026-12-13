@@ -2,21 +2,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 
 class OTheme {
-  static const purple = Color(0xFF97D5CE);
+  static const purple = Color(0xFFB1BCFF);
   static const aqua = Color(0xFF64C5B0);
-  static const deep = Color(0xFF101F29);
-  static const panel = Color(0xFF20313C);
-  static const panelElevated = Color(0xFF2D4651);
+  static const deep = Color(0xFF10162B);
+  static const panel = Color(0xFF192341);
+  static const panelElevated = Color(0xFF2A365B);
 
   // O-AGENT Studio: quiet paper surfaces, editorial typography and measured
   // accent colors rather than neon gradients and generic dashboard tiles.
-  static const paper = Color(0xFFF7F9FB);
-  static const ink = Color(0xFF20323D);
-  static const violet = Color(0xFF1B5966);
-  static const lavender = Color(0xFFE2F1F0);
+  static const paper = Color(0xFFF3F5FC);
+  static const ink = Color(0xFF141D3A);
+  static const violet = Color(0xFF414ED6);
+  static const lavender = Color(0xFFE7EBFF);
   static const warm = Color(0xFFF3E5D5);
   static const sage = Color(0xFFE2EEE7);
-  static const hairline = Color(0xFFDCE6E9);
+  static const hairline = Color(0xFFDFE4F3);
 
   // Applied on BOTH iOS and Android. Flutter's built-in Cupertino widgets
   // deliver a consistent, familiar iOS-style interaction model without
@@ -40,7 +40,7 @@ class OTheme {
     final colors = ColorScheme.fromSeed(
       seedColor: violet,
       brightness: Brightness.light,
-      surface: paper,
+      surface: Colors.white,
     ).copyWith(
       primary: violet,
       onPrimary: Colors.white,
@@ -58,6 +58,11 @@ class OTheme {
         TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
         TargetPlatform.android: CupertinoPageTransitionsBuilder(),
       }),
+      floatingActionButtonTheme: const FloatingActionButtonThemeData(
+        backgroundColor: deep,foregroundColor: Colors.white,shape: CircleBorder(),elevation: 5),
+      chipTheme: const ChipThemeData(
+        backgroundColor: Colors.white,selectedColor: lavender,
+        side: BorderSide(color: hairline),shape: StadiumBorder()),
       dialogTheme: DialogThemeData(
         backgroundColor: Colors.white,
         shape: RoundedRectangleBorder(
@@ -66,6 +71,8 @@ class OTheme {
       bottomSheetTheme: const BottomSheetThemeData(
         backgroundColor: Colors.white,
         showDragHandle: true,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(30))),
+        constraints: BoxConstraints(maxWidth: 620),
       ),
       snackBarTheme: const SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
@@ -78,15 +85,15 @@ class OTheme {
         color: Colors.white,
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(21),
           side: const BorderSide(color: hairline),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: ink, foregroundColor: Colors.white,
+          backgroundColor: violet, foregroundColor: Colors.white,
           minimumSize: const Size(0, 48),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -94,7 +101,7 @@ class OTheme {
           foregroundColor: ink,
           minimumSize: const Size(0, 46),
           side: const BorderSide(color: hairline),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(

@@ -14,7 +14,7 @@ import {registerPush,unregisterPush,pushStatus,notifyTenant} from "./push.mjs";
 import {exportOwnerData} from "./export.mjs";
 import {tenantUsage} from "./billing.mjs";
 import {listProviderSessions,providerSessionHistory} from "./provider-sessions.mjs";
-import {saveChats,chatIndex,chatDetail} from "./original-chats.mjs";
+import {shareMessages,saveChats,chatIndex,chatDetail} from "./original-chats.mjs";
 import {storeSdkSnapshot} from "./sdk-session-snapshots.mjs";
 import {sessionDirectory} from "./session-directory.mjs";
 import {listAssistantMemory,saveAssistantMemory,removeAssistantMemory} from "./assistant-memory.mjs";
@@ -349,6 +349,11 @@ export function makeSaasServer({config,pool,authenticate,now=()=>Date.now()}){
         /^\/v1\/devices\/([0-9a-f-]{36})\/revoke$/i);
       if(method==="POST"&&revoke)return reply(res,200,
         await asTenant((c,t)=>revokeDevice(c,t,identity.subject,revoke[1])));
+      if(path==="/v1/original-chats/share"&&method==="POST"){
+        assertJson(req);
+        const batch=objectJson(await bytes(req,128000));
+        return reply(res,200,await asTenant((c,t)=>shareMessages(c,t,identity,batch),"owner"));
+      }
       if(path==="/v1/original-chats"&&method==="POST"){
         assertJson(req);
         const batch=objectJson(await bytes(req,4000000));

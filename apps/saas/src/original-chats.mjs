@@ -1,3 +1,4 @@
+import * as z from "zod/v4";
 import {randomUUID} from "node:crypto";
 import {httpError} from "./operations.mjs";
 
@@ -48,4 +49,48 @@ export async function chatDetail(client,id,remove=false){
     "SELECT id,title,project,provider,messages FROM original_chats WHERE id=$1",[id]);
   if(!rows.length)throw httpError(404,"Chat unavailable");
   return rows[0];
+}
+
+const key=z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/);
+export const shareSchema=z.object({
+  provider:z.enum(["ChatGPT","Claude","Gemini","Other"]),
+  conversationKey:key.describe("Stable opaque ID for this thread. Never use a login token."),
+  eventId:key.describe("Unique per ordered batch. Reuse only for an identical retry."),
+  project:z.string().max(300),title:z.string().min(1).max(500),
+  messages:z.array(z.object({
+    role:z.enum(["user","assistant"]),text:z.string().min(1).max(24000),
+  }).strict()).min(1).max(20),
+}).strict();
+
+// Called inside withIdentity. The upsert locks this thread until commit, including
+// when two clients submit its first event simultaneously. Keep imports separate.
+export async function shareMessages(client,tenant,identity,input){
+  const parsed=shareSchema.safeParse(input);
+  if(!parsed.success||Buffer.byteLength(JSON.stringify(input))>128000)
+    throw httpError(400,"Invalid shared message batch");
+  const {provider,conversationKey,eventId,project,title,messages}=parsed.data;
+  visibleMessages(messages);
+  const {rows:[row]}=await client.query(`INSERT INTO original_chats
+    (id,tenant_id,issuer,subject,provider,external_id,title,project,messages)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'[]')
+    ON CONFLICT (tenant_id,issuer,subject,provider,external_id)
+    DO UPDATE SET external_id=excluded.external_id RETURNING id,title,project,messages`,
+    [randomUUID(),tenant,identity.issuer,identity.subject,"Shared/"+provider,
+      conversationKey,text(title,500),text(project,300,true)]);
+  if(row.title!==title||row.project!==project)throw httpError(409,"Thread metadata differs");
+  const previous=row.messages.filter(m=>m.eventId===eventId);
+  if(previous.length){
+    if(previous.length!==messages.length||previous.some((m,i)=>
+      m.role!==messages[i].role||m.text!==messages[i].text))
+      throw httpError(409,"Event ID already used");
+    return {id:row.id,saved:0,reused:true};
+  }
+  const batch=messages.map(m=>({...m,eventId}));
+  if(row.messages.length+batch.length>12000||
+    Buffer.byteLength(JSON.stringify([...row.messages,...batch]))>3900000)
+    throw httpError(413,"Start a new thread");
+  await client.query(`UPDATE original_chats SET messages=messages||$2::jsonb,
+    modified_at=clock_timestamp(),synced_at=clock_timestamp() WHERE id=$1`,
+    [row.id,JSON.stringify(batch)]);
+  return {id:row.id,saved:batch.length,reused:false};
 }

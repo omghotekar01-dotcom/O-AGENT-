@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'orbit.dart';
 
 import '../core/pilot_native.dart';
 import 'native_pilot.dart' show NativeRunDetail;
@@ -121,12 +122,8 @@ class _NativeProviderSessionDetailState extends State<NativeProviderSessionDetai
       body:SafeArea(child:RefreshIndicator(
         onRefresh:_refresh,
         child:ListView(padding:const EdgeInsets.all(18),children:[
-          Text(_display(widget.session['lastPrompt'],'Saved SDK conversation'),
-            style:const TextStyle(fontSize:23,fontWeight:FontWeight.w800)),
-          const SizedBox(height:7),
-          const Text('A genuine SDK session from this enrolled worker. '
-            'Recent synced SDK text and completed O-AGENT work are shown separately.',
-            style:TextStyle(color:Color(0xFF607078),height:1.4)),
+          OrbitHeader(_display(widget.session['lastPrompt'],'Saved SDK conversation'),
+            'Recent synced messages and completed O-AGENT work appear separately.',label:provider),
           const SizedBox(height:16),
           _panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
             Text('Worker: '+_display(widget.session['deviceName']),

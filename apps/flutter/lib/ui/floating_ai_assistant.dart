@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'orbit.dart';
+import '../theme.dart';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'remote_voice_draft.dart';
@@ -473,9 +475,26 @@ class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
       +(c.error!=null?'\nWarning: data may be stale. Refresh the private connection.':'');
     add(AssistantMessage(text));
   }
-  Widget orb()=>Container(width:46,height:46,decoration:const BoxDecoration(shape:BoxShape.circle,
-    gradient:RadialGradient(center:Alignment(-.35,-.4),colors:[Color(0xffc9dcff),Color(0xff7888df),Color(0xff424267)])),
-    child:const Icon(Icons.auto_awesome,color:Colors.white,size:22));
+  Future<void> tools()async{
+    final action=await showModalBottomSheet<VoidCallback>(context:context,
+      isScrollControlled:true,useSafeArea:true,builder:(ctx){
+        Widget item(String label,IconData icon,VoidCallback callback)=>ListTile(
+          leading:Icon(icon,color:OTheme.violet),title:Text(label),
+          trailing:const Icon(Icons.chevron_right),
+          onTap:()=>Navigator.pop<VoidCallback>(ctx,callback));
+        return SafeArea(child:SingleChildScrollView(padding:const EdgeInsets.all(12),
+          child:Column(mainAxisSize:MainAxisSize.min,children:[
+            if(c.me['role']=='owner')...[
+              item('Saved plans',Icons.account_tree_outlined,restorePlan),
+              item('Background monitoring',Icons.notifications_active_outlined,monitor),
+              item('Personal memory',Icons.psychology_outlined,memory),
+            ],
+            item('Restore recent run',Icons.history,restoreRun),
+            item('Refresh workspace',Icons.refresh,()async{await c.refresh();await _poll();}),
+          ])));
+      });
+    if(mounted&&scoped&&!sending)action?.call();
+  }
   Widget bubble(AssistantMessage m){
     final text=m.runId==null?m.text:assistantRunText(m.detail);
     final state=m.detail?['status'];
@@ -509,13 +528,13 @@ class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
   @override Widget build(BuildContext context)=>AnimatedBuilder(animation:c,builder:(context,_){
     final targets=scoped?assistantTargets(c):<AssistantTarget>[];
     final selected=targets.where((t)=>t.id==targetId).firstOrNull;
-    return Scaffold(backgroundColor:const Color(0xfffafbfe),
-      appBar:AppBar(backgroundColor:const Color(0xfffafbfe),title:Row(children:[
-        orb(),const SizedBox(width:10),const Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,
+    return Scaffold(backgroundColor:OTheme.paper,
+      appBar:AppBar(backgroundColor:OTheme.paper,title:Row(children:[
+        const OrbitMark(size:34),const SizedBox(width:10),const Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,
           children:[Text('O-AGENT',style:TextStyle(fontWeight:FontWeight.w800)),
             Text('Private intelligence',style:TextStyle(fontSize:11))]))]),
-        actions:[if(c.me['role']=='owner')IconButton(tooltip:'Saved plans',onPressed:sending?null:restorePlan,icon:const Icon(Icons.account_tree_outlined)),IconButton(tooltip:'Restore recent run',onPressed:sending?null:restoreRun,icon:const Icon(Icons.history)),if(c.me['role']=='owner')IconButton(tooltip:'Background monitoring',onPressed:sending?null:monitor,icon:const Icon(Icons.notifications_active_outlined)),if(c.me['role']=='owner')IconButton(tooltip:'Personal memory',onPressed:sending?null:memory,icon:const Icon(Icons.psychology_outlined)),IconButton(tooltip:'Refresh workspace',onPressed:()async{await c.refresh();await _poll();},
-          icon:const Icon(Icons.refresh))]),
+        actions:[IconButton(tooltip:'Assistant tools',onPressed:sending?null:tools,
+          icon:const Icon(Icons.more_horiz))]),
       body:!scoped?const Center(child:Text('Account or workspace changed. Reopen the assistant.')):
       SafeArea(child:Column(children:[
         Padding(padding:const EdgeInsets.fromLTRB(16,4,16,8),child:Wrap(spacing:8,runSpacing:6,children:[
@@ -528,12 +547,8 @@ class _FloatingAiAssistantState extends State<FloatingAiAssistant>{
         ])),
         Expanded(child:ListView(controller:scroll,padding:const EdgeInsets.all(18),children:[
           if(messages.isEmpty)...[
-            const SizedBox(height:22),Center(child:orb()),const SizedBox(height:18),
-            const Text('What are we working on?',textAlign:TextAlign.center,
-              style:TextStyle(fontWeight:FontWeight.w700,fontSize:27,letterSpacing:-.8)),
-            const SizedBox(height:8),
-            const Text('Ask an authorized AI to work on your project, or inspect your actual workspace activity.',
-              textAlign:TextAlign.center),
+            const OrbitHeader('What are we working on?',
+              'Pick a destination below to send a prompt or review your workspace.',label:'Assistant'),
             const SizedBox(height:20),
             OutlinedButton.icon(onPressed:status,icon:const Icon(Icons.analytics_outlined),label:const Text('What needs my attention?')),
             OutlinedButton.icon(onPressed:(){draft.text='Review this project and identify incomplete work.';},

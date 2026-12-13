@@ -22,6 +22,11 @@ void main(){
     expect(OTheme.sharedCupertino.brightness,Brightness.light);
     expect(find.text('OpenAI Codex CLI / IDE'),findsOneWidget);
     expect(find.byKey(const ValueKey('agent-codex')),findsOneWidget);
+    await tester.ensureVisible(find.text('List view'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('List view'));
+    await tester.pumpAndSettle();
+    expect(find.text('Grid view'),findsOneWidget);
     await tester.enterText(find.byType(CupertinoSearchTextField),'ChatGPT');
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('agent-chatgpt')),findsOneWidget);

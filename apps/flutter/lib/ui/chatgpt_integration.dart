@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'package:flutter/services.dart';
+import 'ios_components.dart';
+import 'orbit.dart';
+import '../theme.dart';
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -34,7 +38,7 @@ class _OriginalChatsState extends State<OriginalChats> {
         final row=opened;
         if(row==null){
           _refresh();
-        }else if(row['source']=='sdk'){
+        }else if(row['source']=='sdk'||row['shared']==true){
           _open(row);
         }
       }
@@ -62,7 +66,7 @@ class _OriginalChatsState extends State<OriginalChats> {
       final list=await widget.pilot.originalChats();
       if(active&&id==generation)setState(()=>saved=list);
     }catch(_){
-      if(active&&id==generation)setState(()=>notice='Could not refresh imports. Check the updated server and owner login.');
+      if(active&&id==generation)setState(()=>notice='Could not refresh chats. Check the updated server and owner login.');
     }
   }
   Future<void> _import()async{
@@ -118,7 +122,10 @@ class _OriginalChatsState extends State<OriginalChats> {
     }
   }
   List<RecordMap> get records=>[
-    ...saved,
+    for(final r in saved)
+      if(r['provider'].toString().startsWith('Shared/'))
+        {...r,'provider':r['provider'].toString().substring(7),'shared':true}
+      else r,
     for(final s in widget.pilot.sessions)
       {...s,'provider':'Codex','project':s['cwd'],'source':'worker'},
     for(final s in widget.pilot.providerSessions)
@@ -135,7 +142,7 @@ class _OriginalChatsState extends State<OriginalChats> {
         final result=await widget.pilot.providerTranscript(kind:row['kind'],deviceId:row['deviceId'],sessionId:row['sessionId']);
         item={...row,...result};
       }else if(row['source']==null){
-        item={...row,...await widget.pilot.originalChat(row['id'])};
+        item={...row,...await widget.pilot.originalChat(row['id']),'provider':row['provider']};
       }
       if(active&&generation==token)setState(()=>opened=item);
     }catch(_){
@@ -144,7 +151,7 @@ class _OriginalChatsState extends State<OriginalChats> {
   }
   Future<void> _delete(RecordMap row)async{
     final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
-      title:const Text('Remove imported copy?'),
+      title:const Text('Remove saved copy?'),
       content:const Text('The conversation in your original account will stay unchanged.'),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Keep')),
         TextButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Remove'))]));
@@ -167,7 +174,7 @@ class _OriginalChatsState extends State<OriginalChats> {
         Text([item['provider'],item['project']].whereType<String>().where((s)=>s.isNotEmpty).join('  /  ')),
         if(notice.isNotEmpty)Text(notice),
         const SizedBox(height:12),
-        Text(item['source']==null?'Imported snapshot · read only':'Recent synced text · use Sessions to continue'),
+        Text(item['shared']==true?'Shared via MCP/API · read only':item['source']==null?'Imported snapshot · read only':'Recent synced text · use Sessions to continue'),
         if(messages.isEmpty)const Text('No native text available. Check message sync consent on the laptop.'),
         if(messages.isNotEmpty)TextField(decoration:const InputDecoration(hintText:'Find in original messages',prefixIcon:Icon(Icons.search)),
           onChanged:(value)=>setState(()=>inChat=value.toLowerCase())),
@@ -178,12 +185,45 @@ class _OriginalChatsState extends State<OriginalChats> {
       ]));
   }
   Widget _bubble(String who,dynamic text)=>Container(
-    margin:const EdgeInsets.symmetric(vertical:8),padding:const EdgeInsets.all(16),
-    decoration:BoxDecoration(color:who=='You'?const Color(0xffe9eaff):Colors.white,borderRadius:BorderRadius.circular(18)),
+    margin:EdgeInsets.fromLTRB(who=='You'?32:0,8,who=='You'?0:32,8),padding:const EdgeInsets.all(16),
+    decoration:BoxDecoration(color:who=='You'?const Color(0xffe9eaff):Colors.white,borderRadius:BorderRadius.only(topLeft:const Radius.circular(22),topRight:const Radius.circular(22),bottomLeft:Radius.circular(who=='You'?22:5),bottomRight:Radius.circular(who=='You'?5:22))),
     child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
       Text(who,style:const TextStyle(fontWeight:FontWeight.bold,color:Color(0xff4748aa))),
       const SizedBox(height:6),SelectableText(text?.toString()??'',style:const TextStyle(height:1.5,color:Color(0xff192c42))),
     ]));
+  Future<void> _connect()async{
+    final endpoint=widget.pilot.origin!.resolve('/mcp').toString();
+    final workspace=widget.pilot.selectedWorkspace;
+    final prompt='Use oagent_share_messages to save only my last question and your visible answer verbatim. '
+      'Use project Notes, title First conversation, a new conversationKey and a new eventId. '
+      'Show me the exact text for confirmation before sending. '
+      +(workspace==null?'Use my personal workspace.':'Use workspaceId '+workspace+'.');
+    await showModalBottomSheet<void>(context:context,useSafeArea:true,isScrollControlled:true,
+      builder:(ctx){
+        Widget copy(String name,String value)=>OutlinedButton.icon(
+          onPressed:()async{
+            if(!active)return;
+            await Clipboard.setData(ClipboardData(text:value));
+            if(ctx.mounted)Navigator.pop(ctx);
+            if(active)setState(()=>notice=name+' copied.');
+          },icon:const Icon(Icons.copy_rounded),label:Text('Copy '+name));
+        return SafeArea(child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(20,0,20,18),
+          child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+            const OrbitHeader('Share messages','Save selected text to your private workspace. Your other conversations stay with the provider.',label:'MCP connection'),
+            const SizedBox(height:18),
+            const Text('1. Add this server to a compatible MCP client that can reach your private network.'),
+            const SizedBox(height:8),SelectableText(endpoint),
+            copy('endpoint',endpoint),
+            const SizedBox(height:14),
+            const Text('2. Sign in as the workspace owner with oagent-read and oagent-operate. Check the permissions before connecting.'),
+            const SizedBox(height:14),
+            const Text('3. Try this in a non-sensitive conversation. Review each tool call before sharing.'),
+            const SizedBox(height:10),OSurface(tint:OTheme.paper,child:SelectableText(prompt)),
+            copy('example prompt',prompt),
+            const Text('Keep the same conversation key, project and title to append. Use a new event ID each time. The app checks for changes every 30 seconds while open.'),
+          ])));
+      });
+  }
   @override Widget build(BuildContext context){
     if(!active)return Scaffold(appBar:AppBar(),body:const Center(child:Text('Sign in and reopen your chats.')));
     if(opened!=null)return _detail(opened!);
@@ -194,40 +234,52 @@ class _OriginalChatsState extends State<OriginalChats> {
       ..sort((a,b)=>(b['updatedAt']??b['syncedAt']??'').toString().compareTo((a['updatedAt']??a['syncedAt']??'').toString()));
     return Scaffold(appBar:AppBar(title:const Text('Projects & chats'),actions:[
       IconButton(tooltip:'Refresh',onPressed:busy?null:()async{await widget.pilot.refresh();await _refresh();},icon:const Icon(Icons.refresh)),
-      PopupMenuButton<String>(onSelected:(s){
-        if(s=='api')Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>const NativeOpenAiApiChat()));
-        if(s=='mcp')showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Workspace MCP endpoint'),
-          content:SelectableText('${widget.pilot.origin?.resolve('/mcp')}\n\nAuthorizes tools separately. Does not import chats.'),
-          actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))]));
-      },itemBuilder:(_)=>const [PopupMenuItem(value:'api',child:Text('Separate OpenAI API chat')),PopupMenuItem(value:'mcp',child:Text('MCP endpoint'))]),
-    ]),body:SafeArea(child:Column(children:[
-      Padding(padding:const EdgeInsets.fromLTRB(16,8,16,4),child:TextField(key:ValueKey(processKey),
-        onChanged:(v)=>setState(()=>query=v),decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search titles and projects'))),
-      SingleChildScrollView(scrollDirection:Axis.horizontal,padding:const EdgeInsets.all(10),child:Row(children:[
-        for(final p in ['All','ChatGPT','Claude','Gemini','Codex','Claude Code','Copilot'])
-          Padding(padding:const EdgeInsets.only(right:6),child:ChoiceChip(label:Text(p),selected:provider==p,
-            onSelected:(_)=>setState((){provider=p;project='';}))),
-      ])),
-      if(projects.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(horizontal:18),child:DropdownButton<String>(
-        value:projects.contains(project)?project:'',isExpanded:true,
-        items:[const DropdownMenuItem(value:'',child:Text('All projects')),
-          for(final p in projects)DropdownMenuItem(value:p,child:Text(p,overflow:TextOverflow.ellipsis))],
-        onChanged:(v)=>setState(()=>project=v??''))),
-      if(busy)const LinearProgressIndicator(),
-      if(notice.isNotEmpty)Padding(padding:const EdgeInsets.all(10),child:Text(notice)),
-      Expanded(child:rows.isEmpty?const Center(child:Padding(padding:EdgeInsets.all(24),
-        child:Text('Import a ChatGPT or Claude export, or Gemini prompt activity JSON. Refresh exports for changes. Coding sessions sync from your trusted worker.',textAlign:TextAlign.center)))
-        :ListView.builder(itemCount:rows.length,itemBuilder:(_,i){
-          final r=rows[i];
-          return ListTile(leading:Icon(r['source']==null?Icons.archive_outlined:Icons.sync),
-            title:Text(r['title']??'Untitled',maxLines:2,overflow:TextOverflow.ellipsis),
-            subtitle:Text([r['provider'],r['project'],r['source']==null?'Imported':'Worker',r['updatedAt']?.toString().split('T').first]
-              .whereType<String>().where((s)=>s.isNotEmpty).join(' · '),maxLines:2,overflow:TextOverflow.ellipsis),
-            onTap:busy?null:()=>_open(r));
-        })),
-      Padding(padding:const EdgeInsets.all(12),child:FilledButton.icon(onPressed:busy?null:_import,
-        icon:const Icon(Icons.file_upload_outlined),label:const Text('Import ZIP or JSON'))),
-    ])));
+      IconButton(tooltip:'Separate OpenAI API chat',icon:const Icon(Icons.add_comment_outlined),
+        onPressed:()=>Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>const NativeOpenAiApiChat()))),
+    ]),body:SafeArea(child:RefreshIndicator(onRefresh:_refresh,child:CustomScrollView(
+      physics:const AlwaysScrollableScrollPhysics(),slivers:[
+      SliverPadding(padding:const EdgeInsets.fromLTRB(16,8,16,12),
+        sliver:SliverList.list(children:[
+          OrbitHeader(rows.length.toString()+' conversations',
+            'Browse synced sessions, shared messages and saved history.',label:provider=='All'?'All sources':provider),
+          const SizedBox(height:14),
+          Wrap(spacing:10,runSpacing:8,children:[
+            FilledButton.icon(onPressed:_connect,icon:const Icon(Icons.link),label:const Text('Connect MCP')),
+            OutlinedButton.icon(onPressed:busy?null:_import,icon:const Icon(Icons.file_upload_outlined),label:const Text('Import ZIP or JSON')),
+          ]),
+          const SizedBox(height:12),
+          TextField(onChanged:(v)=>setState(()=>query=v),
+            decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search titles and projects')),
+          SingleChildScrollView(scrollDirection:Axis.horizontal,padding:const EdgeInsets.symmetric(vertical:10),
+            child:Row(children:[
+              for(final p in ['All','ChatGPT','Claude','Gemini','Codex','Claude Code','Copilot','Other'])
+                Padding(padding:const EdgeInsets.only(right:6),child:ChoiceChip(label:Text(p),selected:provider==p,
+                  onSelected:(_)=>setState((){provider=p;project='';}))),
+            ])),
+          if(projects.isNotEmpty)DropdownButton<String>(
+            value:projects.contains(project)?project:'',isExpanded:true,
+            items:[const DropdownMenuItem(value:'',child:Text('All projects')),
+              for(final p in projects)DropdownMenuItem(value:p,child:Text(p,overflow:TextOverflow.ellipsis))],
+            onChanged:(v)=>setState(()=>project=v??'')),
+          if(busy)const LinearProgressIndicator(),
+          if(notice.isNotEmpty)Padding(padding:const EdgeInsets.all(10),child:Text(notice)),
+          if(rows.isEmpty)OSurface(child:Text(records.isEmpty?
+            'Connect a trusted coding worker, share messages via MCP or import your history to see conversations here.':
+            'No matches. Try another source, project or search term.')),
+        ])),
+      SliverList.builder(itemCount:rows.length,itemBuilder:(_,i){
+        final r=rows[i];
+        final shared=r['shared']==true;
+        final origin=shared?'Shared via MCP/API':r['source']==null?'Imported':'Worker';
+        return Padding(padding:const EdgeInsets.fromLTRB(16,0,16,10),child:OIconTile(
+          icon:shared?Icons.link:r['source']==null?Icons.archive_outlined:Icons.sync,
+          color:shared?OVisual.mint:r['source']==null?OVisual.secondary:OVisual.primary,
+          title:r['title']??'Untitled',
+          subtitle:[r['provider'],origin,r['project'],r['updatedAt']?.toString().split('T').first]
+            .whereType<String>().where((s)=>s.isNotEmpty).join(' · '),
+          onTap:busy?null:()=>_open(r)));
+      }),
+    ]))));
   }
-  int processKey=0;
+
 }

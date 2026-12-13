@@ -53,3 +53,46 @@ Retrying is safe for matching IDs. Entries larger than 3.9 MB are skipped.
 A missing item in a newer export does not remove an old copy. Use the trash
 button inside a chat to remove the server copy without changing the original.
 MCP workspace tools and separate API chats do not grant consumer account access.
+
+## Share selected messages over MCP or HTTPS
+
+Update the private server and app together. Sign in as the workspace owner.
+In **Agents → Projects & chats → Connect MCP**, copy the server URL.
+Use a compatible Streamable HTTP client with network access to that URL and
+an authorized OAuth client on your O-AGENT issuer. Grant the O-AGENT API
+audience and both `oagent-read` and `oagent-operate` only to a trusted client.
+These permissions also allow other workspace tools including run requests.
+A hosted client may be unable to reach a private tailnet address.
+
+Call `oagent_share_messages` with the following example after reviewing the
+exact payload. An authorized integration can instead POST the same JSON to
+`/v1/original-chats/share` with its OIDC bearer token and JSON content type.
+For a non-default workspace pass workspaceId in MCP or X-OAgent-Workspace
+on HTTPS. Never put tokens in messages or prompts.
+
+```json
+{
+  "provider": "ChatGPT",
+  "conversationKey": "notes-72a",
+  "eventId": "turn-1",
+  "project": "Notes",
+  "title": "Design review",
+  "messages": [
+    {"role": "user", "text": "Which screen should we review?"},
+    {"role": "assistant", "text": "Start with the agent directory."}
+  ]
+}
+```
+
+Check for a receipt with saved equal to 2. Pull down to refresh, or wait
+30 seconds with the page active. Open Notes and check the Shared via MCP/API
+label. The client supplies the provider label and text. O-AGENT cannot verify
+their provenance, backfill the provider account or send replies to that thread.
+Review the payload, as a model may paraphrase selected text.
+
+Send batches sequentially, keeping the provider, conversationKey, title and
+project stable. Use a fresh eventId per batch and reuse it for an exact retry.
+A duplicate returns saved equal to 0. A conflicting retry fails. Each batch
+allows 1–20 visible messages, 24,000 characters each and 128,000 bytes total.
+Start a new thread before 12,000 messages or 3.9 MB including metadata.
+Deleting a copy removes its duplicate tracking. Stop sending before removal.

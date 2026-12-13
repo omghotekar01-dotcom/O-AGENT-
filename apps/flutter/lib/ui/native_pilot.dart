@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 import 'native_agent_directory.dart';
+import 'orbit.dart';
+import 'ios_components.dart';
 import 'chatgpt_integration.dart';
 import '../core/controller.dart';
 import '../core/pilot_native.dart';
@@ -13,7 +15,7 @@ import 'unified_remote_workspace.dart';
 import 'floating_ai_assistant.dart';
 import 'native_conversation_links.dart';
 
-const _ink=OTheme.ink, _muted=Color(0xFF66757D), _line=Color(0xFFDCE6E9);
+const _ink=OTheme.ink, _muted=Color(0xFF66757D), _line=Color(0xFFDFE4F3);
 String _val(dynamic x,[String missing='—']) => x==null||x.toString().isEmpty?
   missing:x.toString();
 String _codexStatus(dynamic status) => switch(status?.toString()) {
@@ -104,19 +106,11 @@ class _NativePilotShellState extends State<NativePilotShell>{
             Text('NATIVE',style:TextStyle(color:OTheme.violet,
               fontSize:11,fontWeight:FontWeight.w800)),
           ]),
-          const SizedBox(height:50),
-          const Text('YOUR AI AGENTS. ON YOUR PHONE.',
-            style:TextStyle(color:OTheme.violet,fontWeight:FontWeight.w800,
-              fontSize:12,letterSpacing:0.7)),
-          const SizedBox(height:12),
-          const Text('Your agents.\nOne command center.',
-            style:TextStyle(fontSize:34,fontWeight:FontWeight.w900,
-              color:_ink,height:1.14)),
-          const SizedBox(height:16),
-          const Text('Browse your AI tools, resume verified coding sessions, '
-            'send follow-up prompts and review real permissions from one app.',
-            style:TextStyle(height:1.5,color:_muted,fontSize:15)),
-          const SizedBox(height:26),
+          const SizedBox(height:24),
+          const OrbitHeader('Your agents.\nOne command center.',
+            'Open your projects, continue coding sessions and review requests from your trusted devices.',
+            label:'Private workspace'),
+          const SizedBox(height:20),
           _Panel(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,
             children:[
               const Text('YOUR PRIVATE CONTROL PLANE',
@@ -199,7 +193,7 @@ class _NativePilotShellState extends State<NativePilotShell>{
     return Scaffold(
       appBar: CupertinoNavigationBar(
         transitionBetweenRoutes: false,
-        backgroundColor: const Color(0xFFF7F9FB),
+        backgroundColor: const Color(0xFFF3F5FC),
         border: const Border(bottom: BorderSide(color: _line, width: 0.5)),
         middle: const Text('O-AGENT',
           style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800,
@@ -239,15 +233,20 @@ class _NativePilotShellState extends State<NativePilotShell>{
               (assistantPosition.y+d.delta.dy*2/size.height).clamp(-1.0,1.0).toDouble());
           }),child:FloatingActionButton(heroTag:'oagent-assistant',
             tooltip:'O-AGENT AI assistant',onPressed:_openAssistant,
-            child:const Icon(Icons.smart_toy_outlined))))),
+            child:const OrbitMark(size:43))))),
       ])),
-      bottomNavigationBar: CupertinoTabBar(
+      bottomNavigationBar: DecoratedBox(
+        decoration:const BoxDecoration(color:Colors.white,
+          borderRadius:BorderRadius.vertical(top:Radius.circular(24)),
+          boxShadow:[BoxShadow(color:Color(0x10213762),blurRadius:20,offset:Offset(0,-4))]),
+        child:Padding(padding:const EdgeInsets.only(top:6),child:CupertinoTabBar(
+        height:56,
         currentIndex: tab,
         onTap: (i) => setState(() => tab = i),
         activeColor: OTheme.violet,
         inactiveColor: const Color(0xFF788792),
-        backgroundColor: const Color(0xFFFAFBFC),
-        border: const Border(top: BorderSide(color: _line, width: 0.5)),
+        backgroundColor: Colors.transparent,
+        border: null,
         items: const [
           BottomNavigationBarItem(
             icon: Icon(CupertinoIcons.square_grid_2x2), label: 'Agents'),
@@ -260,20 +259,15 @@ class _NativePilotShellState extends State<NativePilotShell>{
           BottomNavigationBarItem(
             icon: Icon(CupertinoIcons.settings), label: 'Settings'),
         ],
-      ),
+      ))),
     );
   }
 }
 class _Panel extends StatelessWidget{
   const _Panel({required this.child});
   final Widget child;
-  @override Widget build(BuildContext context)=>Material(
-    color:Colors.white,
-    shape:RoundedRectangleBorder(
-      borderRadius:BorderRadius.circular(17),
-      side:const BorderSide(color:_line)),
-    child:Padding(padding:const EdgeInsets.all(17),
-      child:SizedBox(width:double.infinity,child:child)));
+  @override Widget build(BuildContext context)=>OSurface(
+    child:SizedBox(width:double.infinity,child:child));
 }
 class _Feature extends StatelessWidget{
   const _Feature(this.icon,this.title,this.detail);
@@ -294,12 +288,7 @@ class _Heading extends StatelessWidget{
   const _Heading(this.title,this.detail);
   final String title,detail;
   @override Widget build(BuildContext context)=>Padding(
-    padding:const EdgeInsets.only(bottom:17),child:Column(
-      crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Text(title,style:const TextStyle(fontSize:26,fontWeight:FontWeight.w900)),
-        const SizedBox(height:4),
-        Text(detail,style:const TextStyle(color:_muted,height:1.4)),
-      ]));
+    padding:const EdgeInsets.only(bottom:17),child:OrbitHeader(title,detail));
 }
 class _Blank extends StatelessWidget{
   const _Blank(this.title,this.detail,{this.icon=Icons.inbox_outlined});
@@ -891,14 +880,20 @@ class _Inbox extends StatelessWidget{
       '\nExpires: '+_date(item['expires_at'])+
       '\nFingerprint: '+_val(item['action_hash'])+
       '\n\nExact request:\n'+_val(item['description']);
-    final ok=await showCupertinoDialog<bool>(context:ctx,builder:(d)=>CupertinoAlertDialog(
-      title:Text(approve?'Approve exact request?':'Deny this request?'),
-      content:SingleChildScrollView(child:SelectableText(details)),actions:[
-        CupertinoDialogAction(onPressed:()=>Navigator.pop(d,false),
-          child:const Text('Cancel')),
-        CupertinoDialogAction(isDefaultAction:true,onPressed:()=>Navigator.pop(d,true),
-          child:Text(approve?'Approve once':'Deny')),
-      ]));
+    final ok=await showModalBottomSheet<bool>(context:ctx,isScrollControlled:true,
+      useSafeArea:true,builder:(d)=>SafeArea(child:SingleChildScrollView(
+        padding:const EdgeInsets.fromLTRB(22,0,22,22),
+        child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          Text(approve?'Approve exact request?':'Deny this request?',
+            style:Theme.of(d).textTheme.headlineSmall),
+          const SizedBox(height:16),
+          OSurface(tint:OTheme.paper,child:SelectableText(details)),
+          const SizedBox(height:20),
+          FilledButton(onPressed:()=>Navigator.pop(d,true),
+            style:FilledButton.styleFrom(backgroundColor:approve?OTheme.violet:OVisual.rose),
+            child:Text(approve?'Approve once':'Deny')),
+          TextButton(onPressed:()=>Navigator.pop(d,false),child:const Text('Cancel')),
+        ]))));
     if(ok!=true||!ctx.mounted)return;
     try{await c.decide(item,approve);
       if(ctx.mounted)_toast(ctx,approve?'Approved once.':'Denied.');
@@ -1119,7 +1114,7 @@ class _More extends StatelessWidget {
       signedIn: c.connected, devices: c.devices,
       codexSessions: c.sessions, sdkSessions: c.providerSessions);
     final eligible = agentsList.where((e) => e.hasVerifiedSession).length;
-    return ColoredBox(color: const Color(0xFFF5F7F9),
+    return ColoredBox(color: const Color(0xFFF3F5FC),
       child: ListView(padding: const EdgeInsets.only(bottom: 26),
         children: [
           const Padding(padding: EdgeInsets.fromLTRB(20, 24, 20, 0),
@@ -1129,7 +1124,7 @@ class _More extends StatelessWidget {
             decoration: BoxDecoration(color: Colors.white,
               borderRadius: BorderRadius.circular(16),
               border: Border.all(color: _line)),
-            backgroundColor: const Color(0xFFF5F7F9),
+            backgroundColor: const Color(0xFFF3F5FC),
             header: const Text('YOUR PRIVATE ACCOUNT'),
             children: [
               CupertinoListTile(
@@ -1159,7 +1154,7 @@ class _More extends StatelessWidget {
             decoration: BoxDecoration(color: Colors.white,
               borderRadius: BorderRadius.circular(16),
               border: Border.all(color: _line)),
-            backgroundColor: const Color(0xFFF5F7F9),
+            backgroundColor: const Color(0xFFF3F5FC),
             header: const Text('AGENTS & PROJECT CONNECTIONS'),
             children: [
               CupertinoListTile(
@@ -1194,7 +1189,7 @@ class _More extends StatelessWidget {
             decoration: BoxDecoration(color: Colors.white,
               borderRadius: BorderRadius.circular(16),
               border: Border.all(color: _line)),
-            backgroundColor: const Color(0xFFF5F7F9),
+            backgroundColor: const Color(0xFFF3F5FC),
             header: const Text('SECURITY'),
             children: [
               CupertinoListTile(

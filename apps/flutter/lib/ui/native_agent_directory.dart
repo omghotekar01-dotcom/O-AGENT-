@@ -28,6 +28,7 @@ class NativeAgentDirectory extends StatefulWidget {
 }
 
 class _NativeAgentDirectoryState extends State<NativeAgentDirectory> {
+  bool? grid;
   String filter = 'all', query = '';
 
   bool _includes(AgentDirectoryEntry entry) {
@@ -130,7 +131,27 @@ class _NativeAgentDirectoryState extends State<NativeAgentDirectory> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         OSectionTitle(title),
-        for (final agent in items) _tile(agent),
+        LayoutBuilder(builder:(context,space){
+          final columns=space.maxWidth>=950?3:2;
+          final useGrid=(grid??space.maxWidth>=640)&&space.maxWidth>=300&&
+            MediaQuery.textScalerOf(context).scale(16)<=19;
+          if(!useGrid)return Column(children:[for(final agent in items)_tile(agent)]);
+          return Wrap(spacing:10,runSpacing:10,children:[
+            for(final agent in items)SizedBox(width:(space.maxWidth-10*(columns-1))/columns,
+              child:OSurface(key:ValueKey('agent-'+agent.id),padding:const EdgeInsets.all(14),
+                onTap:()=>_open(agent),child:Column(crossAxisAlignment:CrossAxisAlignment.start,
+                  children:[
+                    Row(children:[Icon(_icon(agent.id),color:agent.hasVerifiedSession?OVisual.mint:OVisual.primary),
+                      const Spacer(),const Icon(CupertinoIcons.arrow_up_right,size:16)]),
+                    const SizedBox(height:14),
+                    Text(agent.name,style:const TextStyle(fontWeight:FontWeight.w800,color:OTheme.ink)),
+                    const SizedBox(height:6),
+                    Text(agent.status,style:const TextStyle(color:OVisual.secondary,fontSize:12)),
+                    const SizedBox(height:6),
+                    Text(agent.summary,style:const TextStyle(color:OVisual.secondary,fontSize:12)),
+                  ]))),
+          ]);
+        }),
       ]);
   }
 
@@ -151,7 +172,7 @@ class _NativeAgentDirectoryState extends State<NativeAgentDirectory> {
       a['actionable'] == true).length;
 
     return ColoredBox(
-      color: const Color(0xFFF5F7F9),
+      color: const Color(0xFFF3F5FC),
       child: RefreshIndicator(
         onRefresh: widget.preview ? () async {} : widget.pilot.refresh,
         child: ListView(
@@ -159,10 +180,9 @@ class _NativeAgentDirectoryState extends State<NativeAgentDirectory> {
           padding: const EdgeInsets.fromLTRB(18, 14, 18, 36),
           children: [
             const OScreenTitle(
-              eyebrow: 'YOUR AI CONTROL CENTER',
+              eyebrow: 'Workspace overview',
               title: 'Your AI work.\nAnywhere.',
-              subtitle: 'Actual conversations, live desktop and exact '
-                'permission requests from your own devices.'),
+              subtitle: 'Open a conversation or pick an agent to get started.'),
             const SizedBox(height: 18),
             Row(children: [
               _MetricCount('Online PCs', online,
@@ -189,14 +209,20 @@ class _NativeAgentDirectoryState extends State<NativeAgentDirectory> {
                       style: TextStyle(fontSize: 17,
                         fontWeight: FontWeight.w800, color: OTheme.ink)),
                     SizedBox(height: 4),
-                    Text('Synced coding sessions and imported chats',
+                    Text('Worker sync, shared messages and imports',
                       style: TextStyle(fontSize: 12,
                         color: OTheme.violet)),
                   ])),
                 Icon(LucideIcons.chevronRight,
                   color: OTheme.violet,size:19),
               ])),
-            const OSectionTitle('Find an agent'),
+            LayoutBuilder(builder:(context,space){
+              final useGrid=grid??space.maxWidth>=640;
+              return OSectionTitle('Find an agent',
+                action:space.maxWidth>=300&&MediaQuery.textScalerOf(context).scale(16)<=19?
+                  (useGrid?'List view':'Grid view'):null,
+                onAction:()=>setState(()=>grid=!useGrid));
+            }),
             CupertinoSearchTextField(
               backgroundColor: Colors.white,
               style: const TextStyle(color: OTheme.ink),
@@ -211,11 +237,11 @@ class _NativeAgentDirectoryState extends State<NativeAgentDirectory> {
                 groupValue: filter,
                 children: const {
                   'all': Padding(padding: EdgeInsets.symmetric(
-                    horizontal: 10, vertical: 7),child: Text('All')),
+                    horizontal: 4, vertical: 7),child: Text('All')),
                   'ready': Padding(padding: EdgeInsets.symmetric(
-                    horizontal: 10, vertical: 7),child: Text('Ready')),
+                    horizontal: 4, vertical: 7),child: Text('Ready')),
                   'other': Padding(padding: EdgeInsets.symmetric(
-                    horizontal: 10, vertical: 7),child: Text('Other')),
+                    horizontal: 4, vertical: 7),child: Text('Other')),
                 },
                 onValueChanged: (value) {
                   if (value != null) setState(() => filter = value);
@@ -224,7 +250,7 @@ class _NativeAgentDirectoryState extends State<NativeAgentDirectory> {
               const ['codex','claude_sdk','copilot_sdk'].contains(e.id)).toList()),
             _section('Projects & IDE', entries.where((e) =>
               const ['vscode','github','cursor'].contains(e.id)).toList()),
-            _section('Imported conversations', entries.where((e) =>
+            _section('Shared & imported chats', entries.where((e) =>
               const ['chatgpt','claude_web','gemini'].contains(e.id)).toList()),
             if (entries.isEmpty)
               const Padding(padding: EdgeInsets.all(25),
@@ -247,7 +273,7 @@ class _NativeAgentDirectoryState extends State<NativeAgentDirectory> {
             const Padding(padding: EdgeInsets.fromLTRB(4, 16, 4, 0),
               child: Text(
                 'Shared-screen control uses visible PC permission. '
-                'Consumer website chats are not copied into O-AGENT.',
+                'Share selected messages through MCP or import a history file.',
                 style: TextStyle(fontSize: 12,
                   color: Color(0xFF687B87), height: 1.5))),
           ],

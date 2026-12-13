@@ -32,6 +32,10 @@ test("official MCP v2 Streamable HTTP exposes real scoped tools and never an app
       assert.match(tools.body,new RegExp(name));
     }
     assert.doesNotMatch(tools.body,/oagent_approve|arbitrary_shell|steal_session/);
+    const refused=await request("tools/call",{name:"oagent_share_messages",arguments:{
+      provider:"ChatGPT",conversationKey:"a",eventId:"b",title:"Notes",project:"",
+      messages:[{role:"user",text:"Selected"}]}},"oagent-read");
+    assert.match(refused.body,/Write scope required/);
     const denied=await request("tools/call",{name:"oagent_request_run",
       arguments:{deviceId:randomUUID(),kind:"workspace_inventory",
         mode:"read_only",prompt:"Inspect",cwd:""}},"oagent-read");
