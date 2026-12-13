@@ -33,6 +33,9 @@ void main() {
   testWidgets(
     'private share is distinct from an import and refreshes in place',
     (tester) async {
+      // Widget tests have no foreground host until a lifecycle event arrives.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      expect(tester.binding.lifecycleState, AppLifecycleState.resumed);
       final pilot = _Owner()..origin = Uri.parse('https://example.test/');
       addTearDown(pilot.dispose);
       await tester.pumpWidget(
