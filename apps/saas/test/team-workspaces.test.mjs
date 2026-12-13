@@ -93,6 +93,12 @@ test("real PostgreSQL: OIDC team roles, one-time invites, selected workspaces an
     assert.deepEqual(JSON.parse(shared.result.content[0].text).devices,[]);
     const unauthorized=await mcp("owner","oagent_list_devices",{workspaceId:privateHome.data.tenantId});
     assert.ok(unauthorized.error||unauthorized.result?.isError);
+    const batch={provider:"ChatGPT",conversationKey:"notes",eventId:"turn1",
+      title:"Notes",project:"Studio",messages:[{role:"assistant",text:"Private"}]};
+    const noShare=await mcp("viewer","oagent_share_messages",{workspaceId:home,...batch});
+    assert.ok(noShare.error||noShare.result?.isError);
+    assert.equal((await call("/v1/original-chats/share",{
+      actor:"viewer",workspace:home,method:"POST",body:batch})).status,403);
     const writeDenied=await mcp("viewer","oagent_request_run",{workspaceId:home,deviceId:randomUUID(),kind:"workspace_inventory",mode:"read_only"});
     assert.ok(writeDenied.error||writeDenied.result?.isError);
     assert.equal((await call("/v1/billing/usage",{actor:"viewer",workspace:home})).status,403);

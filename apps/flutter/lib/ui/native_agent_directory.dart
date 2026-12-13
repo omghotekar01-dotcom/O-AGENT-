@@ -186,13 +186,13 @@ class _NativeAgentDirectoryState extends State<NativeAgentDirectory> {
             const SizedBox(height: 18),
             Row(children: [
               _MetricCount('Online PCs', online,
-                CupertinoIcons.device_laptop),
+                CupertinoIcons.device_laptop, widget.preview?null:widget.onDevices),
               const SizedBox(width: 9),
               _MetricCount('Active runs', active,
-                CupertinoIcons.waveform_path_ecg),
+                CupertinoIcons.waveform_path_ecg, widget.preview?null:widget.onSessions),
               const SizedBox(width: 9),
               _MetricCount('Approvals', awaiting,
-                CupertinoIcons.checkmark_shield),
+                CupertinoIcons.checkmark_shield, widget.preview?null:widget.onInbox),
             ]),
             const SizedBox(height: 14),
             OSurface(
@@ -284,15 +284,16 @@ class _NativeAgentDirectoryState extends State<NativeAgentDirectory> {
 }
 
 class _MetricCount extends StatelessWidget {
-  const _MetricCount(this.label, this.value, this.icon);
+  const _MetricCount(this.label, this.value, this.icon, this.onTap);
+  final VoidCallback? onTap;
   final String label;
   final int value;
   final IconData icon;
   @override
   Widget build(BuildContext context) => Expanded(
-    child: OSurface(padding: const EdgeInsets.all(12),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Icon(icon, color: OVisual.primary, size: 20),
+    child: OSurface(onTap:onTap,padding: const EdgeInsets.all(12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Align(alignment:Alignment.centerLeft,child:Icon(icon, color: OVisual.primary, size: 20)),
         const SizedBox(height: 8),
         Text(value.toString(),style: const TextStyle(
           color: OTheme.ink,fontSize: 25,fontWeight: FontWeight.w800)),

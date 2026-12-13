@@ -34,4 +34,25 @@ void main(){
     expect(find.text('OpenAI Codex CLI / IDE'),findsNothing);
     expect(tester.takeException(),isNull);
   });
+
+  testWidgets('compact directory respects reduced motion and routes real shortcuts',
+    (tester)async{
+      tester.view.physicalSize=const Size(360,800);
+      tester.view.devicePixelRatio=1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final pilot=NativePilotController();
+      addTearDown(pilot.dispose);
+      var opened='';
+      await tester.pumpWidget(MaterialApp(theme:OTheme.studio(),home:Scaffold(
+        body:MediaQuery(data:const MediaQueryData(size:Size(360,800),disableAnimations:true),
+          child:NativeAgentDirectory(pilot:pilot,onSessions:()=>opened='runs',
+            onDevices:()=>opened='devices',onInbox:()=>opened='inbox',onLegacy:(){})))));
+      await tester.tap(find.text('Active runs'));
+      expect(opened,'runs');
+      await tester.tap(find.text('Grid view'));
+      await tester.pumpAndSettle();
+      expect(find.text('List view'),findsOneWidget);
+      expect(tester.takeException(),isNull);
+    });
 }

@@ -22,7 +22,8 @@ class _OriginalChatsState extends State<OriginalChats> {
   late final String scope=widget.pilot.sessionScope;
   late String provider=widget.initial;
   List<RecordMap> saved=[];
-  String query='',project='',notice='';
+  final search=TextEditingController();
+  String project='',notice='';
   bool busy=false;
   String inChat='';
   int generation=0;
@@ -55,6 +56,7 @@ class _OriginalChatsState extends State<OriginalChats> {
     });
   }
   @override void dispose(){
+    search.dispose();
     timer?.cancel();
     widget.pilot.removeListener(_changed);
     super.dispose();
@@ -110,7 +112,7 @@ class _OriginalChatsState extends State<OriginalChats> {
       }
       await send();
       if(active)setState((){
-        provider='All';project='';query='';processKey++;
+        provider='All';project='';search.clear();
         notice='Saved $processed · $skipped older or oversized records skipped';
       });
     }on FormatException{
@@ -230,7 +232,7 @@ class _OriginalChatsState extends State<OriginalChats> {
     final filtered=records.where((r)=>provider=='All'||r['provider']==provider).toList();
     final projects=filtered.map((r)=>r['project']).whereType<String>().where((s)=>s.isNotEmpty).toSet().toList()..sort();
     final rows=filtered.where((r)=>(project.isEmpty||r['project']==project)&&
-      [r['title'],r['project'],r['provider']].join(' ').toLowerCase().contains(query.toLowerCase())).toList()
+      [r['title'],r['project'],r['provider']].join(' ').toLowerCase().contains(search.text.toLowerCase())).toList()
       ..sort((a,b)=>(b['updatedAt']??b['syncedAt']??'').toString().compareTo((a['updatedAt']??a['syncedAt']??'').toString()));
     return Scaffold(appBar:AppBar(title:const Text('Projects & chats'),actions:[
       IconButton(tooltip:'Refresh',onPressed:busy?null:()async{await widget.pilot.refresh();await _refresh();},icon:const Icon(Icons.refresh)),
@@ -248,7 +250,7 @@ class _OriginalChatsState extends State<OriginalChats> {
             OutlinedButton.icon(onPressed:busy?null:_import,icon:const Icon(Icons.file_upload_outlined),label:const Text('Import ZIP or JSON')),
           ]),
           const SizedBox(height:12),
-          TextField(onChanged:(v)=>setState(()=>query=v),
+          TextField(controller:search,onChanged:(_)=>setState((){}),
             decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search titles and projects')),
           SingleChildScrollView(scrollDirection:Axis.horizontal,padding:const EdgeInsets.symmetric(vertical:10),
             child:Row(children:[
