@@ -1,0 +1,52 @@
+# Hosted staging deployment. An operator must provision TLS PostgreSQL and
+# Keycloak, review access policy, and set the three ignored environment files.
+name: oagent-hosted
+services:
+  migrate:
+    profiles: [migration]
+    build:
+      context: ../..
+      dockerfile: deploy/saas/Dockerfile.api
+    image: oagent/saas-api:hosted
+    command: ["node", "apps/saas/src/migrate.mjs"]
+    env_file: [.env.hosted.runtime, .env.hosted.migration]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+  api:
+    build:
+      context: ../..
+      dockerfile: deploy/saas/Dockerfile.api
+    image: oagent/saas-api:hosted
+    env_file: [.env.hosted.runtime]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 180
+    mem_limit: 768m
+    init: true
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:8790/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 8s
+      retries: 12
+  gateway:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      OAGENT_PUBLIC_HOST: ${OAGENT_PUBLIC_HOST:?Hosted DNS name required}
+      OAGENT_KEYCLOAK_UPSTREAM: ${OAGENT_KEYCLOAK_UPSTREAM:?HTTPS identity upstream required}
+    volumes:
+      - ./Caddyfile.hosted:/etc/caddy/Caddyfile:ro
+      - hosted_certs:/data
+      - hosted_config:/config
+    depends_on:
+      api: {condition: service_healthy}
+volumes:
+  hosted_certs:
+  hosted_config:
