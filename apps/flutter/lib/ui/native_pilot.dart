@@ -46,7 +46,8 @@ class NativePilotShell extends StatefulWidget{
 }
 class _NativePilotShellState extends State<NativePilotShell>{
   late final NativePilotController c=widget.pilot??NativePilotController();
-  final endpoint=TextEditingController();
+  final endpoint=TextEditingController(text: publicService);
+  bool get hostedBuild => publicService.isNotEmpty;
   int tab=0;
   Alignment assistantPosition=Alignment.bottomRight;
   void _openAssistant() => Navigator.of(context).push(MaterialPageRoute<void>(
@@ -107,17 +108,17 @@ class _NativePilotShellState extends State<NativePilotShell>{
               fontSize:11,fontWeight:FontWeight.w800)),
           ]),
           const SizedBox(height:24),
-          const OrbitHeader('Your agents.\nOne command center.',
+          OrbitHeader('Your agents.\nOne command center.',
             'Open your projects, continue coding sessions and review requests from your trusted devices.',
-            label:'Private workspace'),
+            label:hostedBuild ? 'Your O-AGENT account' : 'Private workspace'),
           const SizedBox(height:20),
           _Panel(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,
             children:[
-              const Text('YOUR PRIVATE CONTROL PLANE',
-                style:TextStyle(color:OTheme.violet,fontSize:12,
+              Text(hostedBuild ? 'SIGN IN TO O-AGENT' : 'YOUR PRIVATE CONTROL PLANE',
+                style:const TextStyle(color:OTheme.violet,fontSize:12,
                   fontWeight:FontWeight.w800)),
               const SizedBox(height:14),
-              TextField(controller:endpoint,keyboardType:TextInputType.url,
+              if (!hostedBuild) TextField(controller:endpoint,keyboardType:TextInputType.url,
                 autocorrect:false,
                 onChanged:(_)=>c.clearLoginFeedback(),
                 decoration:const InputDecoration(
@@ -128,7 +129,7 @@ class _NativePilotShellState extends State<NativePilotShell>{
               OutlinedButton.icon(
                 onPressed:c.busy?null:_checkConnection,
                 icon:const Icon(Icons.network_check),
-                label:const Text('Test private connection')),
+                label:Text(hostedBuild ? 'Check service availability' : 'Test private connection')),
               if(c.connectionStatus!=null)...[
                 const SizedBox(height:10),
                 Text(c.connectionStatus!,style:const TextStyle(
@@ -154,7 +155,7 @@ class _NativePilotShellState extends State<NativePilotShell>{
                 icon:c.busy?const SizedBox(width:18,height:18,
                   child:CircularProgressIndicator(strokeWidth:2,
                     color:Colors.white)):const Icon(Icons.login),
-                label:Text(c.busy?'Connecting securely…':'Sign in to native app')),
+                label:Text(c.busy?'Connecting securely…': hostedBuild ? 'Sign in or create account' : 'Sign in to native app')),
               if(c.hasSavedSession)...[
                 const SizedBox(height:10),
                 OutlinedButton.icon(
@@ -167,7 +168,8 @@ class _NativePilotShellState extends State<NativePilotShell>{
                 Text(c.error!,style:const TextStyle(color:Colors.red)),
               ],
               const SizedBox(height:13),
-              const Text('If the connection test fails, check Tailscale '
+              if (hostedBuild) const Text('Continue in your browser to the official sign-in page. Account creation is available if enabled by the service administrator. Connect a trusted computer after login.', style:TextStyle(fontSize:12,color:_muted,height:1.5)),
+              if (!hostedBuild) const Text('If the connection test fails, check Tailscale '
                 'on your phone and start START-O-AGENT.cmd on your PC. '
                 'Keycloak then opens the secure Android sign-in window. '
                 'Your command center stays native.',
