@@ -11,6 +11,11 @@ on:
       - ".github/workflows/flutter-mobile.yml"
   workflow_dispatch:
     inputs:
+      saas_origin:
+        description: 'Optional official HTTPS hosted origin (blank = private pilot)'
+        required: false
+        type: string
+        default: ''
       build_ios:
         description: 'Also build the iOS simulator app (optional)'
         required: false
@@ -67,7 +72,16 @@ jobs:
       - run: flutter create --platforms=android,ios --org com.omiiii --project-name o_agent_mobile .
       - run: dart run tool/prepare_platforms.dart
       - run: flutter pub get
-      - run: flutter build apk --debug --no-pub
+      - name: Build Android package for the configured service
+        env:
+          OAGENT_BUILD_ORIGIN: ${{ inputs.saas_origin || vars.OAGENT_SAAS_ORIGIN }}
+        run: |
+          if [ -n "$OAGENT_BUILD_ORIGIN" ]; then
+            node -e 'const u=new URL(process.env.OAGENT_BUILD_ORIGIN);if(u.protocol!=="https:"||u.username||u.password||u.pathname!=="/"||u.search||u.hash)process.exit(1)'
+            flutter build apk --debug --no-pub --dart-define="OAGENT_SAAS_ORIGIN=$OAGENT_BUILD_ORIGIN"
+          else
+            flutter build apk --debug --no-pub
+          fi
       - name: Package complete Flutter source with native platform scaffolds
         run: |
           mkdir -p ../../dist
@@ -102,7 +116,16 @@ jobs:
       - run: flutter create --platforms=android,ios --org com.omiiii --project-name o_agent_mobile .
       - run: dart run tool/prepare_platforms.dart
       - run: flutter pub get
-      - run: flutter build ios --simulator --debug --no-codesign --no-pub
+      - name: Build iOS simulator package for the configured service
+        env:
+          OAGENT_BUILD_ORIGIN: ${{ inputs.saas_origin || vars.OAGENT_SAAS_ORIGIN }}
+        run: |
+          if [ -n "$OAGENT_BUILD_ORIGIN" ]; then
+            node -e 'const u=new URL(process.env.OAGENT_BUILD_ORIGIN);if(u.protocol!=="https:"||u.username||u.password||u.pathname!=="/"||u.search||u.hash)process.exit(1)'
+            flutter build ios --simulator --debug --no-codesign --no-pub --dart-define="OAGENT_SAAS_ORIGIN=$OAGENT_BUILD_ORIGIN"
+          else
+            flutter build ios --simulator --debug --no-codesign --no-pub
+          fi
       - name: Package simulator application
         run: ditto -c -k --sequesterRsrc --keepParent build/ios/iphonesimulator/Runner.app o-agent-ios-simulator.zip
       - uses: actions/upload-artifact@v4
