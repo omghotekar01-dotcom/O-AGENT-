@@ -1,0 +1,25 @@
+{$OAGENT_PUBLIC_HOST} {
+  encode zstd gzip
+  header {
+    Strict-Transport-Security "max-age=31536000"
+    X-Content-Type-Options nosniff
+    Referrer-Policy no-referrer
+  }
+  # Only public realm and theme resources are proxied; never expose the
+  # Keycloak administration console from the O-AGENT public hostname.
+  @identity path /auth/realms/oagent /auth/realms/oagent/* /auth/resources/*
+  handle @identity {
+    reverse_proxy {$OAGENT_KEYCLOAK_UPSTREAM} {
+      header_up Host {upstream_hostport}
+      header_up X-Forwarded-Host {http.request.host}
+      header_up X-Forwarded-Proto https
+    }
+  }
+  @otherIdentity path /auth /auth/*
+  handle @otherIdentity {
+    respond 404
+  }
+  handle {
+    reverse_proxy api:8790
+  }
+}
