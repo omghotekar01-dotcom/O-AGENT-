@@ -2,8 +2,8 @@
 FROM node:22-alpine
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=8790
 WORKDIR /srv/oagent
-COPY apps/saas/package.json ./apps/saas/package.json
-RUN cd apps/saas && npm install --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
+COPY apps/saas/package.json apps/saas/package-lock.json ./apps/saas/
+RUN cd apps/saas && npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
 COPY apps/saas/src ./apps/saas/src
 COPY apps/saas/public ./apps/saas/public
 COPY apps/saas/sql ./apps/saas/sql

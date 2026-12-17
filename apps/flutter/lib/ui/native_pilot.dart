@@ -136,6 +136,10 @@ class _NativePilotShellState extends State<NativePilotShell>{
                 icon:const Icon(Icons.network_check),
                 label:const Text('Test private connection')),
               ],
+              if(publicService.isNotEmpty) OutlinedButton.icon(
+                onPressed:c.busy?null:()=>c.testConnection(publicService),
+                icon:const Icon(Icons.network_check),
+                label:const Text('Check service availability')),
               if(c.connectionStatus!=null)...[
                 const SizedBox(height:10),
                 Text(c.connectionStatus!,style:const TextStyle(

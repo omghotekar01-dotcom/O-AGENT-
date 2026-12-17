@@ -120,6 +120,7 @@ export function makeSaasServer({config,pool,authenticate,fetcher=fetch,now=()=>D
           logoutEndpoint:config.webAuth?.logoutEndpoint??null,
           audience:config.audience,
           scope:"openid oagent-read oagent-operate",
+          downloads:config.downloads??{android:null,ios:null},
         });
       if(method==="GET"&&path==="/.well-known/oauth-protected-resource")
         return reply(res,200,{

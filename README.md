@@ -1,3 +1,5 @@
+> **Hosted deployment staging:** [one-command Docker deployment and customer onboarding](deploy/saas/HOSTED_STAGING.md). The secure hosted build can preconfigure its official HTTPS service origin; private-pilot builds remain separate. Commercial launch still requires real infrastructure, signed releases and acceptance tests.
+
 **Hosted AI for public users** — [Configure one sign-in for web and mobile](deploy/saas/CLOUD_CHAT.md). Included cloud chat works without customer SDK installation.
 
 > **O-AGENT product direction (iOS + Android):** Agents and real existing AI sessions are the main user experience. The same Flutter application uses Cupertino-style controls on both platforms. Real Codex and recorded SDK sessions are capability-gated; ChatGPT/Claude consumer tabs are not falsely advertised as remotely controllable. See [agent-first implementation and acceptance plan](docs/O_AGENT_PRODUCT_ALIGNMENT.md).

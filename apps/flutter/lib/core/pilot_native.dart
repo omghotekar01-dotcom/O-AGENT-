@@ -29,6 +29,15 @@ Uri? privatePilotOrigin(String input) {
       port: uri.hasPort ? uri.port : null, path: '/');
 }
 
+/// Public builds are bound to the operator-selected HTTPS origin. Private
+/// pilot builds continue to accept a user-selected HTTPS address.
+Uri? configuredPilotOrigin(String input, {String configuredOrigin = publicService}) {
+  final target = privatePilotOrigin(input);
+  if (configuredOrigin.isEmpty) return target;
+  final configured = privatePilotOrigin(configuredOrigin);
+  return configured != null && target == configured ? target : null;
+}
+
 Map<String, dynamic> validatedPilotAuthConfig(
     Uri origin, Map<String, dynamic> data) {
   if (data['authEnabled'] != true || data['audience'] != 'oagent-api') {
@@ -264,7 +273,7 @@ class NativePilotController extends ChangeNotifier with WidgetsBindingObserver {
   // It never requests or persists owner credentials.
   Future<void> testConnection(String address) async {
     if (busy) return;
-    final target = privatePilotOrigin(address);
+    final target = configuredPilotOrigin(publicService.isEmpty?address:publicService);
     if (target == null) {
       connectionStatus = null;
       error = 'Enter the private HTTPS address printed by START-O-AGENT.cmd.';
@@ -291,7 +300,7 @@ class NativePilotController extends ChangeNotifier with WidgetsBindingObserver {
           identity['jwks_uri'] is! String) {
         throw const PilotFailure('The identity service returned an unexpected issuer. Check the PC HTTPS address and Keycloak configuration.');
       }
-      connectionStatus = 'Private HTTPS, database and identity checks passed. You can now sign in.';
+      connectionStatus = publicService.isEmpty ? 'Private HTTPS, database and identity checks passed. You can now sign in.' : 'Service HTTPS, database and identity checks passed. You can now sign in.';
     } catch (e) {
       error = pilotLoginStageError(e, stage);
     } finally {
@@ -306,7 +315,7 @@ class NativePilotController extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> signIn(String address, {bool rememberDevice = false}) async {
     if (busy) return;
-    final target = privatePilotOrigin(publicService.isEmpty?address:publicService);
+    final target = configuredPilotOrigin(publicService.isEmpty?address:publicService);
     if (target == null) {
       if(publicService.isNotEmpty){
         error='Cloud service address is invalid. Contact support.';
@@ -350,8 +359,8 @@ class NativePilotController extends ChangeNotifier with WidgetsBindingObserver {
       if (busy || connected) return;
       hasSavedSession = saved != null;
       if (saved == null) return;
-      final target = privatePilotOrigin(saved.origin);
-      if (target == null || (publicService.isNotEmpty && target!=privatePilotOrigin(publicService))) {
+      final target = configuredPilotOrigin(saved.origin);
+      if (target == null) {
         hasSavedSession = false;
         return;
       }

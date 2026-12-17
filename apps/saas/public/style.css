@@ -44,3 +44,5 @@ dialog{padding:0;border:1px solid #dce8eb;border-radius:17px;width:min(580px,cal
 #cloudMessages div{padding:16px;border-radius:18px;background:#f3f5fc;margin:10px 8% 10px 0}
 #cloudMessages .cloud-user{background:#e7ebff;margin:10px 0 10px 8%}
 #cloudMessages p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;margin:5px 0 0}
+
+.download-options{border-top:1px solid #d9e3e8;margin-top:22px;padding-top:18px;display:grid;gap:8px}.download-options h3{font-size:15px;color:#1b2b36}.download-actions{display:flex;flex-wrap:wrap;gap:8px}.download-actions a{text-decoration:none}

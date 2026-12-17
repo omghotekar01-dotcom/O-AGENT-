@@ -86,12 +86,18 @@ export function readSaasConfig(env = process.env) {
     throw Error("Invalid Web Push VAPID key encoding");
   const push=vapidPublic?Object.freeze({
     publicKey:vapidPublic,privateKey:vapidPrivate}):null;
+  // The download links are explicit operator configuration, not guessed release URLs.
+  const releaseUrl = name => env[name]?.trim() ? absolute(env[name].trim(),name).href : null;
+  const downloads = Object.freeze({
+    android:releaseUrl("OAGENT_ANDROID_DOWNLOAD_URL"),
+    ios:releaseUrl("OAGENT_IOS_DOWNLOAD_URL"),
+  });
   const port = Number(env.PORT || 8790);
   if (!Number.isSafeInteger(port) || port<1 || port>65535) throw Error("Invalid PORT");
   return Object.freeze({
     publicOrigin:publicUrl.origin, issuer:issuerValue, jwksUrl:jwksValue,
     audience, clientIds, webAuth, databaseUrl:db.href, localPilot,
-    requireVerifiedEmail, push, cloud:cloudConfig(env),
+    requireVerifiedEmail, push, downloads, cloud:cloudConfig(env),
     host:env.HOST || "127.0.0.1", port,
     mode:env.NODE_ENV || "production",
   });
