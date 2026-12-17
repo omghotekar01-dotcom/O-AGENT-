@@ -93,6 +93,10 @@ test("real HTTP + PostgreSQL: OIDC owner, exact fingerprint pairing, signed work
     assert.ok(stored.secrets.openai&&!JSON.stringify(stored).includes(personal));
     assert.equal((await catalog("other-user")).providers[0].personal,false);
     assert.equal((await catalog("owner-user")).providers[0].personal,true);
+    const archive=await request("/v1/account/export",ownerAccess);
+    assert.equal(archive.data.conversations[0].id,chatId);
+    for(const secret of [stored.secrets.openai,personal,included])
+      assert.ok(!JSON.stringify(archive.data).includes(secret));
     await reset();
     assert.equal((await callAI("send",send)).status,409);
     assert.equal((await callAI("send",{...send,chatId,billing:"personal"})).status,200);

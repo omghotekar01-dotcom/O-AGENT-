@@ -1,3 +1,5 @@
+**Hosted AI for public users** — [Configure one sign-in for web and mobile](deploy/saas/CLOUD_CHAT.md). Included cloud chat works without customer SDK installation.
+
 > **O-AGENT product direction (iOS + Android):** Agents and real existing AI sessions are the main user experience. The same Flutter application uses Cupertino-style controls on both platforms. Real Codex and recorded SDK sessions are capability-gated; ChatGPT/Claude consumer tabs are not falsely advertised as remotely controllable. See [agent-first implementation and acceptance plan](docs/O_AGENT_PRODUCT_ALIGNMENT.md).
 
 > **Windows private-pilot one-click launcher:** Double-click **[START-O-AGENT.cmd](START-O-AGENT.cmd)** from the complete `feat/saas-secure-control-plane-20261114` branch. It starts and checks the private server, verifies native OAuth, shows the phone address, and starts the trusted worker after one-time project selection. See **[native phone first login](docs/NATIVE_PHONE_FIRST_LOGIN.md)**. Do not use separate setup scripts during normal startup. The owner must still sign in and explicitly verify first-time pairing.

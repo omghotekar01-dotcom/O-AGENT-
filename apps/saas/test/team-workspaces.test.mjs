@@ -95,6 +95,11 @@ test("real PostgreSQL: OIDC team roles, one-time invites, selected workspaces an
     assert.ok(unauthorized.error||unauthorized.result?.isError);
     const batch={provider:"ChatGPT",conversationKey:"notes",eventId:"turn1",
       title:"Notes",project:"Studio",messages:[{role:"assistant",text:"Private"}]};
+    config.cloud={providers:{openai:{model:"test",key:"test-key-only"}},limit:10};
+    assert.equal((await call("/v1/cloud-ai/catalog",{actor:"viewer",workspace:home})).status,403);
+    assert.equal((await call("/v1/cloud-ai/send",{actor:"viewer",workspace:home,method:"POST",
+      body:{provider:"openai",billing:"included",prompt:"disallowed"}})).status,403);
+    delete config.cloud;
     const noShare=await mcp("viewer","oagent_share_messages",{workspaceId:home,...batch});
     assert.ok(noShare.error||noShare.result?.isError);
     assert.equal((await call("/v1/original-chats/share",{

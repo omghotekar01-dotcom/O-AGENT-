@@ -9,7 +9,10 @@ export async function exportOwnerData(client,identity,{limit=2000,maxBytes=8_000
   if(!identity||typeof identity.issuer!=="string"||
      typeof identity.subject!=="string")
     throw httpError(401,"Verified owner identity required");
+  const size=await client.query("SELECT coalesce(sum(octet_length(messages::text)),0) AS bytes FROM original_chats");
+  if(Number(size.rows[0]?.bytes)>maxBytes)throw httpError(413,"Conversation archive exceeds browser export size");
   const queries={
+    conversations:"SELECT id,provider,title,project,modified_at,synced_at,messages FROM original_chats ORDER BY synced_at",
     devices:"SELECT id,name,capabilities,workspace_root,created_at,last_seen_at,revoked_at,codex_session_health,codex_last_checked_at FROM devices ORDER BY created_at",
     runs:"SELECT id,device_id,kind,mode,prompt,cwd,session_id,action_hash,status,result,error,created_at,updated_at FROM runs ORDER BY created_at",
     sdkSessions:"SELECT device_id,kind,session_id,cwd,title,modified_at,synced_at FROM sdk_session_snapshots ORDER BY synced_at",

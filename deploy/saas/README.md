@@ -1,5 +1,7 @@
 # O-AGENT SaaS staging deployment candidate
 
+For hosted AI chat, follow [Public onboarding](CLOUD_CHAT.md). Worker setup in steps 5–7 is optional for cloud chat.
+
 **Status: deployable source and staging reference, NOT a running commercial service.** This backend is separate from the Windows localhost O-AGENT preview. Creating configuration does not provision a domain, database, identity provider, paid infrastructure, or AI-provider accounts.
 
 ## Infrastructure
