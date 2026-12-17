@@ -1,0 +1,29 @@
+# Copy to .env.hosted.runtime on the deployment host; chmod 600.
+# Never commit actual credentials. External PostgreSQL and Keycloak required.
+NODE_ENV=production
+HOST=0.0.0.0
+PORT=8790
+OAGENT_LOCAL_PILOT=0
+OAGENT_SAAS_ORIGIN=https://agents.example.com
+DATABASE_URL=postgresql://oagent_runtime:REPLACE@db.example.com/oagent?sslmode=verify-full
+OAGENT_OIDC_ISSUER=https://agents.example.com/auth/realms/oagent
+OAGENT_OIDC_JWKS_URL=https://agents.example.com/auth/realms/oagent/protocol/openid-connect/certs
+OAGENT_OIDC_AUDIENCE=oagent-api
+OAGENT_OIDC_CLIENT_IDS=oagent-web,oagent-mobile
+OAGENT_OIDC_WEB_CLIENT_ID=oagent-web
+OAGENT_OIDC_AUTHORIZE_URL=https://agents.example.com/auth/realms/oagent/protocol/openid-connect/auth
+OAGENT_OIDC_TOKEN_URL=https://agents.example.com/auth/realms/oagent/protocol/openid-connect/token
+OAGENT_OIDC_LOGOUT_URL=https://agents.example.com/auth/realms/oagent/protocol/openid-connect/logout
+# Optional published, verified download URLs. Omit until ready.
+# OAGENT_ANDROID_DOWNLOAD_URL=https://example.com/app.apk
+# OAGENT_IOS_DOWNLOAD_URL=https://apps.apple.com/app/id000000000
+
+# Included cloud AI: configure only model IDs and credentials you are entitled to use.
+# OAGENT_AI_OPENAI_MODEL=...
+# OAGENT_AI_OPENAI_KEY=...
+# OAGENT_AI_ANTHROPIC_MODEL=...
+# OAGENT_AI_ANTHROPIC_KEY=...
+# OAGENT_AI_GEMINI_MODEL=...
+# OAGENT_AI_GEMINI_KEY=...
+# OAGENT_AI_ENCRYPTION_KEY=... (64 hex characters, generated once)
+# OAGENT_AI_DAILY_LIMIT=25
