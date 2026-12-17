@@ -32,3 +32,5 @@ dialog{padding:0;border:1px solid #dce8eb;border-radius:17px;width:min(580px,cal
 #joinTeamForm{margin-top:18px;max-width:650px}
 @media(max-width:810px){.switch-label{display:none}.workspace-switch{max-width:140px;min-width:100px}.top-actions{gap:6px}}
 @media(max-width:470px){.workspace-switch{max-width:105px;min-width:75px;font-size:10px}.top-actions #refresh{display:none}}
+
+.download-options{border-top:1px solid #d9e3e8;margin-top:22px;padding-top:18px;display:grid;gap:8px}.download-options h3{font-size:15px;color:#1b2b36}.download-actions{display:flex;flex-wrap:wrap;gap:8px}.download-actions a{text-decoration:none}
