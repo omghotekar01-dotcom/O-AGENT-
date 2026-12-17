@@ -785,6 +785,22 @@ async function bootstrap(){
     config=await response.json();
     if(!response.ok)throw Error("Workspace configuration unavailable");
     $("signIn").disabled=!config.authEnabled;
+    let available=0;
+    for (const [platform,id] of [["android","androidDownload"],["ios","iosDownload"]]) {
+      const link=$(id);
+      const value=config.downloads?.[platform];
+      try {
+        const url=new URL(value);
+        if(url.protocol!=="https:"||url.username||url.password)throw Error("Untrusted download URL");
+        link.href=url.href;link.hidden=false;available++;
+      } catch {
+        link.hidden=true;link.removeAttribute("href");
+      }
+    }
+    $("downloadHint").textContent=available?
+      "Choose an available platform. If your device is not listed, use the web app.":
+      "No native release is published for this service yet. Use the web app.";
+
     $("authHint").textContent=config.authEnabled?
       "Your administrator's identity provider manages your secure sign-in.":
       "Authentication is not configured on this server. Contact your administrator.";
@@ -797,6 +813,7 @@ async function bootstrap(){
   }catch(error){
     $("signIn").disabled=!config?.authEnabled;
     $("authHint").textContent=error.message;
+    $("downloadHint").textContent="App downloads could not be verified. Try reloading.";
     notice(error.message,true);
   }
 }
