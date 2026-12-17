@@ -167,14 +167,19 @@ Future<Map<String, dynamic>> securePilotRequest(Uri url, String method,
     }
     return decoded;
   } on SocketException {
+    if(publicService.isNotEmpty)throw const PilotFailure('Cloud connection failed. Check your network and retry.');
     throw const PilotFailure('Laptop unreachable. Check Tailscale, Docker and worker connectivity.');
   } on HandshakeException {
+    if(publicService.isNotEmpty)throw const PilotFailure('Cloud connection failed. Check your network and retry.');
     throw const PilotFailure('Private HTTPS certificate could not be verified.');
   } on TlsException {
+    if(publicService.isNotEmpty)throw const PilotFailure('Cloud connection failed. Check your network and retry.');
     throw const PilotFailure('Private HTTPS connection failed. Check Tailscale certificates and system date.');
   } on HttpException {
+    if(publicService.isNotEmpty)throw const PilotFailure('Cloud connection failed. Check your network and retry.');
     throw const PilotFailure('Private server closed the connection unexpectedly. Restart the one-click PC launcher.');
   } on TimeoutException {
+    if(publicService.isNotEmpty)throw const PilotFailure('Cloud connection failed. Check your network and retry.');
     throw const PilotFailure('The backend did not respond. Keep your laptop on and awake.');
   } finally {
     client.close(force: true);
@@ -301,8 +306,12 @@ class NativePilotController extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> signIn(String address, {bool rememberDevice = false}) async {
     if (busy) return;
-    final target = privatePilotOrigin(address);
+    final target = privatePilotOrigin(publicService.isEmpty?address:publicService);
     if (target == null) {
+      if(publicService.isNotEmpty){
+        error='Cloud service address is invalid. Contact support.';
+        notifyListeners();return;
+      }
       error = 'Enter your exact private HTTPS O-AGENT address.';
       notifyListeners(); return;
     }
@@ -744,6 +753,11 @@ String pilotFriendlyError(Object error) {
 /// Safe, stage-specific login guidance. Do not display raw platform exceptions:
 /// they can contain internal URLs, OAuth codes or other sensitive data.
 String pilotLoginStageError(Object error, String stage) {
+  if(publicService.isNotEmpty){
+    if(error is PilotFailure&&error.statusCode==403)return 'Verify your email and check workspace access.';
+    if(stage=='android-auth')return 'Sign-in did not complete. Please try again.';
+    return 'Could not connect to O-AGENT Cloud. Check your network and retry.';
+  }
   if (error is PilotFailure) {
     if (error.statusCode == 401 || error.statusCode == 403) {
       return 'Your O-AGENT account was not authorized. Sign in again and confirm your PC owner account (HTTP ${error.statusCode}).';

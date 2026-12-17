@@ -67,6 +67,29 @@
         </section>
         <section class="page" data-panel="overview">
           <div class="page-header"><div><p class="eyebrow">MISSION CONTROL</p><h1>Workspace overview</h1><p>Real status across your enrolled, provider-native AI work.</p></div><button type="button" class="button primary" data-go="runs">New supervised task <span aria-hidden="true">→</span></button></div>
+          <section id="cloudPanel" class="panel cloud" aria-labelledby="cloudTitle" hidden>
+            <header><div><p class="eyebrow">O-AGENT CLOUD</p>
+              <h2 id="cloudTitle">Start a conversation</h2></div>
+              <button class="button secondary" type="button" id="cloudNew">New chat</button></header>
+            <div class="cloud-row">
+              <label>AI provider<select id="cloudProvider"></select></label>
+              <label>Project<input id="cloudProject" maxlength="120" placeholder="Optional"></label>
+              <label>Recent chats<select id="cloudHistory"><option value="">New chat</option></select></label>
+            </div>
+            <p id="cloudPlan" class="entry-detail"></p>
+            <details id="cloudPersonal">
+              <summary>Personal API key</summary>
+              <p id="cloudDisclosure"></p>
+              <input id="cloudKey" aria-label="Personal provider API key" type="password" autocomplete="off" maxlength="512" placeholder="Provider API key">
+              <button id="cloudLink" class="button secondary" type="button">Verify and connect</button>
+            </details>
+            <div id="cloudMessages" role="log" aria-label="Cloud messages"></div>
+            <textarea id="cloudPrompt" rows="3" maxlength="4000" aria-label="Message" placeholder="Ask a question or describe your project"></textarea>
+            <p class="entry-detail">Your selected provider receives this message and recent context. O-AGENT saves the conversation to your workspace. Personal provider histories stay separate.</p>
+            <footer><span id="cloudStatus" role="status"></span>
+              <button class="button secondary" type="button" id="cloudReload">Refresh</button>
+              <button class="button primary" type="button" id="cloudSend">Send message ↑</button></footer>
+          </section>
           <section class="panel notification-panel" aria-labelledby="alertsTitle">
             <div><p class="eyebrow">FREE MOBILE NOTIFICATIONS</p>
               <h2 id="alertsTitle">Agent approvals, even when you step away</h2>

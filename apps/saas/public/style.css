@@ -32,3 +32,15 @@ dialog{padding:0;border:1px solid #dce8eb;border-radius:17px;width:min(580px,cal
 #joinTeamForm{margin-top:18px;max-width:650px}
 @media(max-width:810px){.switch-label{display:none}.workspace-switch{max-width:140px;min-width:100px}.top-actions{gap:6px}}
 @media(max-width:470px){.workspace-switch{max-width:105px;min-width:75px;font-size:10px}.top-actions #refresh{display:none}}
+
+.cloud{border-radius:24px;padding:clamp(16px,3vw,30px);background:linear-gradient(155deg,#ecf0ff,#fff 45%);margin-bottom:22px}
+.cloud header,.cloud footer,.cloud-row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.cloud-row label{min-width:0;flex:1 1 175px;font-weight:600}
+.cloud :is(select,input,textarea){display:block;width:100%;background:white;padding:13px;border:1px solid #ccd3eb;border-radius:14px;margin:8px 0;color:#192448}
+.cloud summary{cursor:pointer;color:#414ed6;font-weight:600;padding:12px 0}
+.cloud footer{margin-top:14px}.cloud footer span{flex:1 1 160px}
+.cloud .primary{background:#414ed6;color:white}
+#cloudMessages{max-height:42vh;overflow:auto;overscroll-behavior:contain}
+#cloudMessages div{padding:16px;border-radius:18px;background:#f3f5fc;margin:10px 8% 10px 0}
+#cloudMessages .cloud-user{background:#e7ebff;margin:10px 0 10px 8%}
+#cloudMessages p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;margin:5px 0 0}

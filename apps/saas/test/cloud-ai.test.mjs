@@ -25,3 +25,26 @@ test("cloud services fail closed and credentials never go into a URL",async()=>{
       e=>e.status===502&&!e.message.includes(key));
   }
 });
+
+import {checkCloud} from "../src/check-cloud.mjs";
+test("deployment check tests metadata only and rejects mismatched native login",async()=>{
+  const publicOrigin="https://app.example.org",issuer=publicOrigin+"/auth/realms/oagent";
+  const webAuth={authorizationEndpoint:issuer+"/protocol/openid-connect/auth",
+    tokenEndpoint:issuer+"/protocol/openid-connect/token"};
+  const config={publicOrigin,issuer,webAuth,jwksUrl:issuer+"/certs",requireVerifiedEmail:true,
+    audience:"oagent-api",clientIds:["oagent-mobile"],cloud:cloudConfig({
+      OAGENT_AI_OPENAI_MODEL:"test",OAGENT_AI_OPENAI_KEY:"example-api-key"})};
+  const pool={query:async sql=>sql.includes("pg_roles")?{rowCount:1,rows:[{}]}:
+    sql.includes("relrowsecurity")?{rowCount:15,rows:[{relrowsecurity:true,relforcerowsecurity:true}]}:{rowCount:0}};
+  const fetcher=async(url,opts)=>{
+    assert.equal(opts.body,undefined);
+    if(url.startsWith(issuer))return Response.json({issuer,authorization_endpoint:webAuth.authorizationEndpoint,
+      token_endpoint:webAuth.tokenEndpoint,jwks_uri:config.jwksUrl});
+    assert.equal(url,"https://api.openai.com/v1/models/test");
+    return Response.json({id:"test"});
+  };
+  const checks=await checkCloud(config,pool,fetcher);
+  assert.equal(checks[0].managedLookup,"passed");
+  assert.ok(!JSON.stringify(checks).includes("example-api-key"));
+  await assert.rejects(checkCloud({...config,audience:"other"},pool,fetcher),/sign-in/);
+});

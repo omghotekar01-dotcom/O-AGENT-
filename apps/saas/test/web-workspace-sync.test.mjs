@@ -16,11 +16,13 @@ function section(start,end){
 function harness(){
   const nodes=new Map(),requests=[],notices=[];
   const node=id=>{
-    if(!nodes.has(id))nodes.set(id,{disabled:false,hidden:false,value:"",textContent:"",dataset:{}});
+    if(!nodes.has(id))nodes.set(id,{disabled:false,hidden:false,value:"",textContent:"",dataset:{},replaceChildren(){},append(){}});
     return nodes.get(id);
   };
   const context=vm.createContext({
     $:node,Date,Promise,Error,Array,
+    Option:function(label,value){this.label=label;this.value=value;},
+    create(tag,text){return {tag,text,append(){}};},
     document:{hidden:false},navigator:{},
     sessionStorage:{setItem(){},removeItem(){}},
     render(){},renderTeam(){},pillConnection(){},
@@ -108,4 +110,27 @@ test("current 401 clears identity and prevents stale data from resurfacing",asyn
   assert.equal(h.run("state.role"),"viewer");
   assert.equal(h.run("state.devices.length"),0);
   assert.equal(h.node("app").hidden,true);
+});
+
+test("cloud chat uses the included service and drops late replies after logout",async()=>{
+  const h=harness();
+  h.node("cloudPanel").hidden=true;
+  h.run("enableCloud(true)");
+  h.reply(h.requests[0],{providers:[{id:"openai",model:"test",included:true}],dailyLimit:25});
+  await h.flush();
+  h.reply(h.requests[1],{chats:[]});
+  await h.flush();
+  assert.equal(h.node("cloudSend").disabled,false);
+  h.node("cloudPrompt").value="Hello";
+  const sent=h.node("cloudSend").onclick();
+  assert.equal(h.requests[2].path,"/v1/cloud-ai/send");
+  assert.deepEqual(JSON.parse(h.requests[2].options.body),{provider:"openai",prompt:"Hello",billing:"included",project:""});
+  h.node("cloudKey").value="temporary";
+  h.run("disconnect()");
+  h.reply(h.requests[2],{chatId:"old",answer:"private"});
+  await sent;
+  assert.equal(h.node("cloudKey").value,"");
+  assert.equal(h.node("cloudPrompt").value,"");
+  assert.equal(h.node("cloudPanel").hidden,true);
+  assert.equal(h.run("cloudChatId"),null);
 });

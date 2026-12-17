@@ -157,6 +157,7 @@ function scopeCurrent(scope){
   return scope.generation===scopeGeneration&&scope.token===accessToken&&scope.workspace===workspaceId;
 }
 function invalidateScope(){
+  clearCloud();
   scopeGeneration++;
   refreshing=false;
   $("refresh").disabled=false;
@@ -185,6 +186,126 @@ async function api(path,{method="GET",body,headers}={}){
   if(!result.ok)throw Error(String(json.error||"HTTP "+result.status));
   return json;
 }
+// Never cache cloud content or credentials across authentication boundaries.
+let cloudProviders=[],cloudChatId=null,cloudDailyLimit=0,cloudBusy=false;
+function clearCloud(){
+  cloudProviders=[];cloudChatId=null;cloudBusy=false;
+  $("cloudPanel").hidden=true;
+  for(const id of ["cloudPrompt","cloudKey","cloudProject"])$(id).value="";
+  for(const id of ["cloudMessages","cloudProvider","cloudHistory","cloudStatus","cloudPlan"])$(id).textContent="";
+  $("cloudPersonal").open=false;
+}
+function selectedCloud(){
+  return cloudProviders.find(p=>p.id===$("cloudProvider").value);
+}
+function renderCloud(){
+  const p=selectedCloud();
+  for(const id of ["cloudHistory","cloudReload","cloudNew","cloudLink","cloudKey","cloudPrompt"])
+    $(id).disabled=cloudBusy;
+  $("cloudProvider").disabled=$("cloudProject").disabled=cloudBusy||!!cloudChatId;
+  $("cloudPersonal").hidden=!p||!(p.canConnect||p.personal);
+  $("cloudKey").hidden=!!p?.personal;
+  $("cloudSend").disabled=cloudBusy||!(p?.personal||p?.included);
+  $("cloudLink").textContent=p?.personal?"Disconnect personal key":"Verify and connect";
+  $("cloudDisclosure").textContent=p?.personal?
+    "Disconnect removes the stored key. Revoke it with the provider separately.":
+    "Only use an API key. We verify model access and store the key encrypted on the server. Personal API usage may be billed to you.";
+  const billing=p?.personal?"Personal API billing":p?.included?"Included with your account":"Personal API key required";
+  $("cloudPlan").textContent=p?[p.model,billing,cloudDailyLimit+" attempts per day"].join(" · "):"Service unavailable";
+}
+async function cloudWork(work){
+  if(cloudBusy)return;
+  const scope=captureScope();
+  cloudBusy=true;renderCloud();$("cloudStatus").textContent="Working…";
+  try{
+    const message=await work(scope);
+    if(scopeCurrent(scope))$("cloudStatus").textContent=message||"";
+  }catch(error){
+    if(scopeCurrent(scope)){ $("cloudHistory").value=cloudChatId||""; $("cloudStatus").textContent=error.message; }
+  }finally{
+    if(scopeCurrent(scope)){cloudBusy=false;renderCloud();}
+  }
+}
+async function cloudCatalog(scope){
+  const result=await api("/v1/cloud-ai/catalog");
+  if(!scopeCurrent(scope))return;
+  const selected=$("cloudProvider").value;
+  cloudProviders=result.providers;cloudDailyLimit=result.dailyLimit;
+  $("cloudProvider").replaceChildren(...cloudProviders.map(p=>new Option(p.label,p.id)));
+  $("cloudProvider").value=cloudProviders.find(p=>p.id===selected)?.id||
+    cloudProviders.find(p=>p.personal||p.included)?.id||cloudProviders[0]?.id||"";
+}
+async function cloudHistory(scope){
+  const chats=[];
+  let cursor="";
+  do{
+    const page=await api("/v1/original-chats"+(cursor?"?after="+encodeURIComponent(cursor):""));
+    if(!scopeCurrent(scope))return;
+    chats.push(...page.chats);
+    cursor=page.next;
+  }while(cursor);
+  const rows=chats.filter(c=>c.provider.startsWith("Cloud/"))
+    .sort((a,b)=>Date.parse(b.updatedAt)-Date.parse(a.updatedAt));
+  $("cloudHistory").replaceChildren(new Option("New chat",""),...rows.map(c=>new Option(c.title,c.id)));
+  $("cloudHistory").value=cloudChatId||"";
+}
+function enableCloud(enabled){
+  if(!enabled){if(!$("cloudPanel").hidden)clearCloud();return;}
+  if(!$("cloudPanel").hidden)return;
+  $("cloudPanel").hidden=false;
+  void cloudWork(async scope=>{await cloudCatalog(scope);if(scopeCurrent(scope))await cloudHistory(scope);});
+}
+function cloudMessage(role,text){
+  const log=$("cloudMessages"),line=create("div",undefined,"cloud-"+role);
+  line.append(create("strong",role==="user"?"You":selectedCloud()?.label||"AI"),create("p",text));
+  log.append(line);log.scrollTop=log.scrollHeight;
+}
+function newCloudChat(){
+  cloudChatId=null;
+  for(const id of ["cloudHistory","cloudPrompt","cloudKey","cloudProject"])$(id).value="";
+  $("cloudMessages").textContent=$("cloudStatus").textContent="";
+  $("cloudPersonal").open=false;renderCloud();
+}
+$("cloudProvider").onchange=()=>{$("cloudKey").value="";$("cloudPersonal").open=false;renderCloud();};
+$("cloudNew").onclick=newCloudChat;
+$("cloudReload").onclick=()=>cloudWork(async scope=>{
+  await cloudCatalog(scope);if(scopeCurrent(scope))await cloudHistory(scope);
+});
+$("cloudHistory").onchange=()=>{
+  const id=$("cloudHistory").value;
+  if(!id){newCloudChat();return;}
+  void cloudWork(async scope=>{
+    const chat=await api("/v1/original-chats/"+encodeURIComponent(id));
+    if(!scopeCurrent(scope))return;
+    const provider=cloudProviders.find(p=>"Cloud/"+p.id===chat.provider);
+    if(!provider){$("cloudHistory").value=cloudChatId||"";throw Error("Provider unavailable");}
+    newCloudChat();cloudChatId=id;
+    $("cloudHistory").value=id;$("cloudProvider").value=provider.id;$("cloudProject").value=chat.project;
+    for(const m of chat.messages)cloudMessage(m.role,m.text);
+  });
+};
+$("cloudLink").onclick=()=>cloudWork(async scope=>{
+  const p=selectedCloud(),key=$("cloudKey").value.trim();$("cloudKey").value="";
+  if(!p.personal&&!key)return "Enter an API key first.";
+  const op=p.personal?"disconnect":"connect";
+  await api("/v1/cloud-ai/"+op,{method:"POST",body:{provider:p.id,...(p.personal?{}:{key})}});
+  if(!scopeCurrent(scope))return;
+  $("cloudPersonal").open=false;
+  await cloudCatalog(scope);
+  return p.personal?"Personal key removed.":"Model access verified.";
+});
+$("cloudSend").onclick=()=>cloudWork(async scope=>{
+  const p=selectedCloud(),prompt=$("cloudPrompt").value.trim();
+  if(!prompt)return "Enter a message first.";
+  const result=await api("/v1/cloud-ai/send",{method:"POST",body:{
+    provider:p.id,prompt,billing:p.personal?"personal":"included",
+    ...(cloudChatId?{chatId:cloudChatId}:{project:$("cloudProject").value.trim()})}});
+  if(!scopeCurrent(scope))return;
+  cloudChatId=result.chatId;$("cloudPrompt").value="";
+  cloudMessage("user",prompt);cloudMessage("assistant",result.answer);
+  try{await cloudHistory(scope);}catch{return "Message saved. Refresh to update the list."; }
+});
+
 function pillConnection(ok){
   $("connectionPill").textContent=ok?"Backend connected":"Not connected";
   $("connectionPill").classList.toggle("online",ok);
@@ -650,6 +771,7 @@ async function refresh(){
       billing:billingData,
     };
     render();renderTeam();pillConnection(true);showAuth(true);
+    enableCloud(me.role==="owner"&&me.capabilities?.includes("cloud_ai"));
     if(typeof activeView!=="undefined"&&activeView==="conversations")void loadConversations();
     if(navigator.setAppBadge){
       void navigator.setAppBadge(state.approvals.length).catch(()=>{});
