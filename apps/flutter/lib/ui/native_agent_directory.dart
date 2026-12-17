@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'ios_components.dart';
+import 'cloud_chat.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/agent_directory.dart';
@@ -184,6 +185,14 @@ class _NativeAgentDirectoryState extends State<NativeAgentDirectory> {
               title: 'Your AI work.\nAnywhere.',
               subtitle: 'Open a conversation or pick an agent to get started.'),
             const SizedBox(height: 18),
+            if(!widget.preview&&widget.pilot.cloudEnabled)...[
+              OIconTile(icon:Icons.auto_awesome,title:'Start a cloud chat',
+                subtitle:'Use your included AI services or connect a personal key.',
+                onTap:()=>Navigator.push(context,MaterialPageRoute<void>(
+                  builder:(_)=>CloudChat(pilot:widget.pilot)))),
+              const SizedBox(height:14),
+            ],
+            if(!widget.pilot.cloudEnabled||widget.pilot.devices.isNotEmpty)
             Row(children: [
               _MetricCount('Online PCs', online,
                 CupertinoIcons.device_laptop, widget.preview?null:widget.onDevices),

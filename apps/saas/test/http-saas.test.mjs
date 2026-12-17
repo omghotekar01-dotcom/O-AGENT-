@@ -1,3 +1,4 @@
+import {cloudConfig} from "../src/cloud-ai.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
@@ -33,7 +34,13 @@ test("real HTTP + PostgreSQL: OIDC owner, exact fingerprint pairing, signed work
         clientId:"client-test",scopes:new Set(["oagent-read","oagent-operate"]),
         expiresAt:Date.now()+60000};
     };
-    app=makeSaasServer({config,pool,authenticate});
+    const calls=[];
+    const fetcher=async(url,options)=>{
+      calls.push({url,options});
+      return Response.json(options.method==="GET"?{id:"test"}:
+        {output:[{type:"message",content:[{type:"output_text",text:"Cloud answer"}]}]});
+    };
+    app=makeSaasServer({config,pool,authenticate,fetcher});
     await new Promise(resolve=>app.server.listen(0,"127.0.0.1",resolve));
     config.publicOrigin="http://127.0.0.1:"+app.server.address().port;
     const url=config.publicOrigin,keys=generateDeviceKeys();
@@ -62,6 +69,42 @@ test("real HTTP + PostgreSQL: OIDC owner, exact fingerprint pairing, signed work
     assert.equal(missing.status,401);
     const route="/v1/original-chats",ownerAccess={token:"owner-user"};
     assert.equal((await request(route)).status,401);
+    const endpoint="/v1/cloud-ai/";
+    const callAI=(action,body,token="owner-user")=>request(endpoint+action,{token,body,method:"POST"});
+    assert.equal((await request(endpoint+"catalog",ownerAccess)).status,404);
+    const personal="personal-test-key",included="managed-test-key";
+    config.cloud=cloudConfig({OAGENT_AI_OPENAI_MODEL:"test",OAGENT_AI_OPENAI_KEY:included,
+      OAGENT_AI_ENCRYPTION_KEY:"ab".repeat(32),OAGENT_AI_DAILY_LIMIT:"3"});
+    const catalog=async token=>(await request(endpoint+"catalog",{token})).data;
+    assert.equal((await request(endpoint+"catalog")).status,401);
+    const first=await catalog("owner-user");
+    assert.ok(first.providers[0].included&&!JSON.stringify(first).includes(included));
+    const send={provider:"openai",prompt:"First",billing:"included"};
+    const turn=await callAI("send",send);
+    assert.equal(turn.data.answer,"Cloud answer",JSON.stringify(turn));
+    assert.equal(calls[0].options.headers.authorization,"Bearer "+included);
+    assert.equal((await callAI("send",send)).status,429);
+    const chatId=turn.data.chatId;
+    assert.equal((await callAI("send",{...send,chatId},"other-user")).status,404);
+    const reset=()=>admin.query("UPDATE cloud_ai SET last_attempt=NULL WHERE subject=$1",[ownerId]);
+    await reset();
+    assert.equal((await callAI("connect",{provider:"openai",key:personal})).status,200);
+    const stored=(await admin.query("SELECT secrets FROM cloud_ai WHERE subject=$1",[ownerId])).rows[0];
+    assert.ok(stored.secrets.openai&&!JSON.stringify(stored).includes(personal));
+    assert.equal((await catalog("other-user")).providers[0].personal,false);
+    assert.equal((await catalog("owner-user")).providers[0].personal,true);
+    await reset();
+    assert.equal((await callAI("send",send)).status,409);
+    assert.equal((await callAI("send",{...send,chatId,billing:"personal"})).status,200);
+    assert.equal(calls.at(-1).options.headers.authorization,"Bearer "+personal);
+    assert.equal(JSON.parse(calls.at(-1).options.body).input.length,3);
+    assert.equal((await request(route+"/"+chatId,ownerAccess)).data.messages.length,4);
+    await reset();
+    assert.equal((await callAI("send",{...send,billing:"personal"})).status,429);
+    assert.equal((await callAI("disconnect",{provider:"openai"})).status,200);
+    assert.equal((await catalog("owner-user")).providers[0].personal,false);
+    assert.equal((await request(route+"/"+chatId,{...ownerAccess,method:"DELETE"})).status,200);
+    delete config.cloud;
     const record={id:"example",provider:"Claude",project:"Private",title:"Notes",
       messages:[{role:"assistant",text:"Résumé नमस्कार"}]};
     const imported=await request(route,{...ownerAccess,method:"POST",body:{chats:[record]}});

@@ -5,6 +5,7 @@ import {pipeline} from "node:stream/promises";
 import {createHmac,randomBytes} from "node:crypto";
 import {resolve} from "node:path";
 import {pathToFileURL} from "node:url";
+import {cloudAction} from "./cloud-ai.mjs";
 import {readSaasConfig} from "./config.mjs";
 import {createOidcVerifier} from "./oidc.mjs";
 import {createPool,withIdentity,withTenant,assertTenantDatabaseSecurity,pruneEphemeralAuthenticationData} from "./store.mjs";
@@ -69,7 +70,7 @@ function assertJson(req) {
 }
 const capturePath=(path,pattern)=>path.match(pattern);
 
-export function makeSaasServer({config,pool,authenticate,now=()=>Date.now()}){
+export function makeSaasServer({config,pool,authenticate,fetcher=fetch,now=()=>Date.now()}){
   const verifier=authenticate||createOidcVerifier(config);
   const mcp=createMcp({pool,config});
   const ipSalt=randomBytes(32);
@@ -301,11 +302,18 @@ export function makeSaasServer({config,pool,authenticate,now=()=>Date.now()}){
         return reply(res,200,await asTenant((c,t)=>renameWorkspace(
           c,t,identity.subject,body.name)));
       }
+      const cloudRoute=path.match(/^\/v1\/cloud-ai\/(catalog|send|connect|disconnect)$/);
+      if(cloudRoute&&method===(cloudRoute[1]==="catalog"?"GET":"POST")){
+        if(write)assertJson(req);
+        return reply(res,200,await cloudAction({action:cloudRoute[1],identity,asTenant,fetcher,
+          cloud:config.cloud,input:write?objectJson(await bytes(req,24000)):null}));
+      }
       if(method==="GET"&&path==="/v1/me")
         return reply(res,200,await asTenant(async(_c,tenant,role)=>({
           tenantId:tenant,subject:identity.subject,role,capabilities:[
             "device_enrollment","native_run_approval","scoped_mcp",
             "team_workspaces",
+            ...(role==="owner"&&Object.keys(config.cloud?.providers??{}).length?["cloud_ai"]:[]),
           ]}),"viewer"));
       if(method==="GET"&&path==="/v1/billing/usage")
         return reply(res,200,await asTenant(tenantUsage));

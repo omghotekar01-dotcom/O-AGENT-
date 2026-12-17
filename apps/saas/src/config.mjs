@@ -1,3 +1,4 @@
+import {cloudConfig} from "./cloud-ai.mjs";
 // This service deliberately does not accept legacy global operator/worker tokens.
 const required = (env, name) => {
   const value = env[name];
@@ -90,7 +91,7 @@ export function readSaasConfig(env = process.env) {
   return Object.freeze({
     publicOrigin:publicUrl.origin, issuer:issuerValue, jwksUrl:jwksValue,
     audience, clientIds, webAuth, databaseUrl:db.href, localPilot,
-    requireVerifiedEmail, push,
+    requireVerifiedEmail, push, cloud:cloudConfig(env),
     host:env.HOST || "127.0.0.1", port,
     mode:env.NODE_ENV || "production",
   });

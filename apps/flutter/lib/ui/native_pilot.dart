@@ -87,7 +87,7 @@ class _NativePilotShellState extends State<NativePilotShell>{
     super.dispose();
   }
   Future<void> _login() async{
-    await c.signIn(endpoint.text, rememberDevice: rememberDevice);
+    await c.signIn(publicService.isEmpty?endpoint.text:publicService, rememberDevice: rememberDevice);
     if(mounted&&c.error!=null)_toast(context,c.error!);
   }
   Future<void> _checkConnection() async {
@@ -107,12 +107,18 @@ class _NativePilotShellState extends State<NativePilotShell>{
               fontSize:11,fontWeight:FontWeight.w800)),
           ]),
           const SizedBox(height:24),
-          const OrbitHeader('Your agents.\nOne command center.',
+          if(publicService.isNotEmpty)
+            const OrbitHeader('Your AI workspace','Sign in once to use the AI services included with your account.',label:'O-AGENT Cloud')
+          else const OrbitHeader('Your agents.\nOne command center.',
             'Open your projects, continue coding sessions and review requests from your trusted devices.',
             label:'Private workspace'),
           const SizedBox(height:20),
           _Panel(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,
             children:[
+              if(publicService.isNotEmpty)
+                Text(Uri.tryParse(publicService)?.host??'O-AGENT Cloud',
+                  style:const TextStyle(fontWeight:FontWeight.w700,color:OTheme.violet))
+              else ...[
               const Text('YOUR PRIVATE CONTROL PLANE',
                 style:TextStyle(color:OTheme.violet,fontSize:12,
                   fontWeight:FontWeight.w800)),
@@ -129,6 +135,7 @@ class _NativePilotShellState extends State<NativePilotShell>{
                 onPressed:c.busy?null:_checkConnection,
                 icon:const Icon(Icons.network_check),
                 label:const Text('Test private connection')),
+              ],
               if(c.connectionStatus!=null)...[
                 const SizedBox(height:10),
                 Text(c.connectionStatus!,style:const TextStyle(
@@ -154,7 +161,7 @@ class _NativePilotShellState extends State<NativePilotShell>{
                 icon:c.busy?const SizedBox(width:18,height:18,
                   child:CircularProgressIndicator(strokeWidth:2,
                     color:Colors.white)):const Icon(Icons.login),
-                label:Text(c.busy?'Connecting securely…':'Sign in to native app')),
+                label:Text(c.busy?'Connecting securely…':publicService.isEmpty?'Sign in to native app':'Continue securely')),
               if(c.hasSavedSession)...[
                 const SizedBox(height:10),
                 OutlinedButton.icon(
@@ -167,7 +174,9 @@ class _NativePilotShellState extends State<NativePilotShell>{
                 Text(c.error!,style:const TextStyle(color:Colors.red)),
               ],
               const SizedBox(height:13),
-              const Text('If the connection test fails, check Tailscale '
+              if(publicService.isNotEmpty)
+                const Text('Use your verified account. Your identity provider handles sign-in.',style:TextStyle(fontSize:12,color:_muted))
+              else const Text('If the connection test fails, check Tailscale '
                 'on your phone and start START-O-AGENT.cmd on your PC. '
                 'Keycloak then opens the secure Android sign-in window. '
                 'Your command center stays native.',
@@ -178,6 +187,9 @@ class _NativePilotShellState extends State<NativePilotShell>{
             icon: const Icon(Icons.apps_outlined),
             label: const Text('Browse AI agents and integrations')),
           const SizedBox(height:22),
+          if(publicService.isNotEmpty)
+            const _Feature(Icons.cloud_outlined,'Cloud chat','Choose a provider and send your first message. Pair a computer only for local projects.')
+          else ...[
           const _Feature(Icons.laptop_mac,'Trusted computer',
             'Verified workers and enrolled project folders'),
           const _Feature(Icons.forum_outlined,'Real agent activity',
@@ -188,6 +200,7 @@ class _NativePilotShellState extends State<NativePilotShell>{
           const Text('Real screen and project controls appear in the '
             'Remote tab after secure sign-in.',
             style:TextStyle(color:_muted,fontSize:12,height:1.4)),
+          ],
         ]),
       ))));
     return Scaffold(

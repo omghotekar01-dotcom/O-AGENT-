@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'ios_components.dart';
 import 'orbit.dart';
+import 'cloud_chat.dart';
 import '../theme.dart';
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
@@ -127,6 +128,9 @@ class _OriginalChatsState extends State<OriginalChats> {
     for(final r in saved)
       if(r['provider'].toString().startsWith('Shared/'))
         {...r,'provider':r['provider'].toString().substring(7),'shared':true}
+      else if(r['provider'].toString().startsWith('Cloud/'))
+        {...r,'cloud':r['provider'].toString().substring(6),
+          'provider':cloudLabels[r['provider'].toString().substring(6)]??'Cloud'}
       else r,
     for(final s in widget.pilot.sessions)
       {...s,'provider':'Codex','project':s['cwd'],'source':'worker'},
@@ -176,7 +180,13 @@ class _OriginalChatsState extends State<OriginalChats> {
         Text([item['provider'],item['project']].whereType<String>().where((s)=>s.isNotEmpty).join('  /  ')),
         if(notice.isNotEmpty)Text(notice),
         const SizedBox(height:12),
-        Text(item['shared']==true?'Shared via MCP/API · read only':item['source']==null?'Imported snapshot · read only':'Recent synced text · use Sessions to continue'),
+        if(item['cloud']!=null&&widget.pilot.cloudEnabled)
+          FilledButton.icon(icon:const Icon(Icons.chat_outlined),label:const Text('Continue cloud chat'),
+            onPressed:busy?null:()async{
+              await Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>CloudChat(pilot:widget.pilot,chat:item)));
+              if(active)await _open(item);
+            }),
+        Text(item['cloud']!=null?'O-AGENT Cloud':item['shared']==true?'Shared via MCP/API · read only':item['source']==null?'Imported snapshot · read only':'Recent synced text · use Sessions to continue'),
         if(messages.isEmpty)const Text('No native text available. Check message sync consent on the laptop.'),
         if(messages.isNotEmpty)TextField(decoration:const InputDecoration(hintText:'Find in original messages',prefixIcon:Icon(Icons.search)),
           onChanged:(value)=>setState(()=>inChat=value.toLowerCase())),
@@ -246,6 +256,11 @@ class _OriginalChatsState extends State<OriginalChats> {
             'Browse synced sessions, shared messages and saved history.',label:provider=='All'?'All sources':provider),
           const SizedBox(height:14),
           Wrap(spacing:10,runSpacing:8,children:[
+            if(widget.pilot.cloudEnabled)FilledButton.icon(icon:const Icon(Icons.add),label:const Text('New cloud chat'),
+              onPressed:()async{
+                await Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>CloudChat(pilot:widget.pilot)));
+                if(active)await _refresh();
+              }),
             FilledButton.icon(onPressed:_connect,icon:const Icon(Icons.link),label:const Text('Connect MCP')),
             OutlinedButton.icon(onPressed:busy?null:_import,icon:const Icon(Icons.file_upload_outlined),label:const Text('Import ZIP or JSON')),
           ]),
@@ -254,7 +269,7 @@ class _OriginalChatsState extends State<OriginalChats> {
             decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search titles and projects')),
           SingleChildScrollView(scrollDirection:Axis.horizontal,padding:const EdgeInsets.symmetric(vertical:10),
             child:Row(children:[
-              for(final p in ['All','ChatGPT','Claude','Gemini','Codex','Claude Code','Copilot','Other'])
+              for(final p in ['All','OpenAI','ChatGPT','Claude','Gemini','Codex','Claude Code','Copilot','Other'])
                 Padding(padding:const EdgeInsets.only(right:6),child:ChoiceChip(label:Text(p),selected:provider==p,
                   onSelected:(_)=>setState((){provider=p;project='';}))),
             ])),
@@ -272,7 +287,7 @@ class _OriginalChatsState extends State<OriginalChats> {
       SliverList.builder(itemCount:rows.length,itemBuilder:(_,i){
         final r=rows[i];
         final shared=r['shared']==true;
-        final origin=shared?'Shared via MCP/API':r['source']==null?'Imported':'Worker';
+        final origin=r['cloud']!=null?'Cloud chat':shared?'Shared via MCP/API':r['source']==null?'Imported':'Worker';
         return Padding(padding:const EdgeInsets.fromLTRB(16,0,16,10),child:OIconTile(
           icon:shared?Icons.link:r['source']==null?Icons.archive_outlined:Icons.sync,
           color:shared?OVisual.mint:r['source']==null?OVisual.secondary:OVisual.primary,

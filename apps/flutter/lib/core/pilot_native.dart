@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_appauth/flutter_appauth.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+const publicService = String.fromEnvironment('OAGENT_SAAS_ORIGIN');
 const nativeClientId = 'oagent-mobile';
 const nativeRedirectUri = 'com.omiiii.oagent:/oauth2redirect';
 
@@ -341,7 +342,7 @@ class NativePilotController extends ChangeNotifier with WidgetsBindingObserver {
       hasSavedSession = saved != null;
       if (saved == null) return;
       final target = privatePilotOrigin(saved.origin);
-      if (target == null) {
+      if (target == null || (publicService.isNotEmpty && target!=privatePilotOrigin(publicService))) {
         hasSavedSession = false;
         return;
       }
@@ -423,6 +424,12 @@ class NativePilotController extends ChangeNotifier with WidgetsBindingObserver {
       throw const PilotFailure('Account or workspace changed. Discarded old response.');
     }
     return result;
+  }
+  bool get cloudEnabled => me['role']=='owner' && (me['capabilities'] as List?)?.contains('cloud_ai')==true;
+  Future<Map<String,dynamic>> cloudCatalog()=>_api('/v1/cloud-ai/catalog');
+  Future<Map<String,dynamic>> cloudPost(String action,Map<String,dynamic> body){
+    if(!const {'connect','disconnect','send'}.contains(action))throw const PilotFailure('Invalid action');
+    return _api('/v1/cloud-ai/'+action,method:'POST',body:body);
   }
   Future<Map<String,dynamic>> assistantMonitor() => _api('/v1/assistant/monitor');
   Future<void> setAssistantMonitor(bool enabled,{bool? healthAlerts}) async {
