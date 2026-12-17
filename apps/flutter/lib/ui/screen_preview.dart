@@ -3,6 +3,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/controller.dart';
+import '../core/screen_recovery.dart';
 import 'ios_components.dart';
 import 'remote_fullscreen.dart';
 
@@ -13,34 +14,60 @@ class ScreenPreviewScreen extends StatefulWidget {
   final ControlController controller;
   @override State<ScreenPreviewScreen> createState() => _ScreenPreviewState();
 }
-class _ScreenPreviewState extends State<ScreenPreviewScreen> {
+class _ScreenPreviewState extends State<ScreenPreviewScreen> with WidgetsBindingObserver {
   Timer? timer;
+  final deadline = FrameDeadline();
   Map<String, dynamic>? status;
   Uint8List? frame;
   String? error;
   bool loading = false, stopping = false;
   int frameSequence = -1;
   int refreshCount = 0;
+  int epoch = 0;
+  bool get foreground => ![AppLifecycleState.paused,AppLifecycleState.hidden,
+    AppLifecycleState.detached].contains(WidgetsBinding.instance.lifecycleState);
+  @override void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!foreground) { deadline.cancel(); loading=false; epoch++; if(mounted)setState(() { frame=null; status=null; frameSequence=-1; }); }
+    else if(state==AppLifecycleState.resumed) unawaited(_refresh());
+  }
   @override void initState() {
     super.initState();
-    _refresh();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _refresh(); });
     timer = Timer.periodic(const Duration(milliseconds: 600), (_) => _refresh());
   }
-  @override void dispose() { timer?.cancel(); super.dispose(); }
+  @override void dispose() { WidgetsBinding.instance.removeObserver(this); timer?.cancel(); deadline.cancel(); super.dispose(); }
   Future<void> _refresh() async {
-    if (loading || !mounted) return;
+    if (!mounted || ModalRoute.isCurrentOf(context) == false) return;
+    if (loading || !mounted || !foreground || stopping) return;
     final api = widget.controller.client;
     if (api == null) return;
     loading = true;
+    final generation=epoch;
     try {
       final checkStatus = status == null || (refreshCount++ % 4 == 0);
       final current = checkStatus ? await api.screenStatus() : status!;
+      final changed = screenSessionChanged(status,current);
       final jpeg = current['fresh'] == true
-        ? await api.screenFrameUpdate(after: frameSequence) : null;
-      if (mounted && api == widget.controller.client) {
+        ? await api.screenFrameUpdate(after: changed ? -1 : frameSequence,
+            captureId: current['captureId']?.toString()) : null;
+      if (mounted && api == widget.controller.client && generation == epoch && foreground) {
+        if(jpeg?.captureId!=null && current['captureId']!=null && jpeg!.captureId!=current['captureId']) {
+          setState(() { status=null; frame=null; frameSequence=-1; });return;
+        }
         setState(() {
           status = current;
+          if(changed){frame=null;frameSequence=-1;}
           if (jpeg != null) {
+            deadline.received(() {
+              if (!mounted || frame == null) return;
+              setState(() {
+                frame = null;
+                frameSequence = -1;
+                status = null;
+                error = 'Screen updates stalled. Checking the laptop connection.';
+              });
+            });
             frame = jpeg.bytes;
             frameSequence = jpeg.sequence;
           } else if (current['fresh'] != true) {
@@ -51,11 +78,14 @@ class _ScreenPreviewState extends State<ScreenPreviewScreen> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    } finally { loading = false; }
+      if (mounted && generation==epoch && api==widget.controller.client) setState(() {error=e.toString();status=null;frame=null;frameSequence=-1;});
+    } finally { if (generation == epoch) loading = false; }
   }
   Future<void> _stop() async {
     if (stopping) return;
+    final api = widget.controller.client;
+    final id = status?['captureId']?.toString();
+    if (api == null) return;
     final agreed = await showDialog<bool>(context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Stop screen sharing?'),
@@ -67,10 +97,16 @@ class _ScreenPreviewState extends State<ScreenPreviewScreen> {
           FilledButton(onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Stop sharing')),
         ]));
-    if (agreed != true || !mounted) return;
-    setState(() => stopping = true);
+    if (agreed != true || !mounted || api != widget.controller.client) return;
+    if (id != status?['captureId']?.toString()) {
+      setState(() => error = 'Screen session changed. Review the active share again.');
+      return;
+    }
+    deadline.cancel();
+    loading = false;
+    setState(() { stopping = true; epoch++; frame=null;status=null;frameSequence=-1; });
     try {
-      await widget.controller.client?.stopScreenShare();
+      await api.stopScreenShare(captureId: id);
       if (mounted) setState(() => frame = null);
     } catch (e) { if (mounted) setState(() => error = e.toString()); }
     finally { if (mounted) setState(() => stopping = false); }
@@ -85,7 +121,7 @@ class _ScreenPreviewState extends State<ScreenPreviewScreen> {
       const SnackBar(content: Text('Screen picker URL copied. Open it on your laptop.')));
   }
   @override Widget build(BuildContext context) {
-    final live = status?['capturing'] == true && status?['fresh'] == true;
+    final live = status?['capturing'] == true && status?['fresh'] == true && frame!=null;
     final sharing = status?['capturing'] == true;
     return Scaffold(backgroundColor: OVisual.canvas(context),
       appBar: AppBar(title: const Text('View desktop'), actions: [
@@ -127,12 +163,11 @@ class _ScreenPreviewState extends State<ScreenPreviewScreen> {
                     color: const Color(0xFF17171E)),
                   clipBehavior: Clip.antiAlias,
                   child: frame == null
-                    ? const Center(child: Padding(
-                      padding: EdgeInsets.all(32),
-                      child: Text('No current image. Select a screen on the laptop '
-                        'and keep the sharing browser page running.',
+                    ? Center(child: Padding(
+                      padding: const EdgeInsets.all(32),
+                      child: Text(error ?? screenWaitMessage(status),
                         textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.white70))))
+                        style: const TextStyle(color: Colors.white70))))
                     : Image.memory(frame!, fit: BoxFit.contain,
                       gaplessPlayback: true,
                       errorBuilder: (_, __, ___) =>

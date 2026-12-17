@@ -256,13 +256,32 @@ try {
                         # Do not print or write these bytes to disk.
                         Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
                         Add-Type -AssemblyName System.Drawing -ErrorAction Stop
-                        $imageBytes = [Convert]::FromBase64String([string]$a.base64)
+                        if ($a.binary -eq $true) {
+                            if ([long]$a.size -lt 64 -or [long]$a.size -gt 25000000) { throw 'Invalid image transfer size.' }
+                            $body = @{ workerId = $workerId; actionId = [int]$a.id } | ConvertTo-Json -Compress
+                            $download = Invoke-WebRequest -UseBasicParsing -Method Post -Uri "$origin/api/workers/remote-input/image" -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 10
+                            $imageBytes = $download.RawContentStream.ToArray()
+                            $download.RawContentStream.Dispose()
+                            $download = $null
+                            if ($imageBytes.Length -ne [long]$a.size) { throw 'Incomplete image transfer.' }
+                        } else {
+                            $imageBytes = [Convert]::FromBase64String([string]$a.base64)
+                        }
+                        if ($imageBytes.Length -lt 64 -or $imageBytes.Length -gt 25000000) { throw 'Invalid image transfer size.' }
                         $stream = New-Object System.IO.MemoryStream -ArgumentList (,$imageBytes)
                         $image = $null
                         $clipboardVersion = $null
                         try {
-                            $image = [System.Drawing.Image]::FromStream($stream)
-                            [System.Windows.Forms.Clipboard]::SetImage($image)
+                            $image = [System.Drawing.Image]::FromStream($stream, $false, $true)
+                            if ($image.Width -gt 8192 -or $image.Height -gt 8192 -or ([long]$image.Width * $image.Height) -gt 25000000) { throw 'Decoded image exceeds safe dimensions.' }
+                            # Clipboard can be temporarily locked by another Windows app.
+                            for ($attempt = 0; $attempt -lt 3; $attempt++) {
+                                try { [System.Windows.Forms.Clipboard]::SetImage($image); break }
+                                catch {
+                                    if ($attempt -eq 2) { throw }
+                                    Start-Sleep -Milliseconds 120
+                                }
+                            }
                             $clipboardVersion = [OAgentUserInput]::ClipboardVersion()
                             [OAgentUserInput]::Shortcut('paste')
                             # Let the target application process its paste.

@@ -89,7 +89,7 @@
               <div class="panel-heading"><h2>Laptop screen preview</h2><div class="inline-actions"><span class="pill" id="desktopLiveStatus">Not sharing</span><button class="icon-button" type="button" id="desktopFullscreen" aria-label="Make laptop screen fullscreen" title="Fullscreen screen">⛶</button></div></div>
               <div class="desktop-screen" id="desktopScreen"><img id="desktopImage" alt="Live consented laptop screen preview" hidden><p id="desktopPlaceholder">No live image. Start a screen share from your trusted laptop first.</p></div>
               <p class="hint" id="desktopMetrics">Frame delivery status will appear here.</p>
-              <div class="actions"><button class="button primary" type="button" id="desktopChooseScreen">Share this computer's screen</button><button class="button secondary" type="button" id="desktopCopyCapture">Alternative sharing link</button><button class="button danger" type="button" id="desktopStopSharing">Stop sharing</button></div>
+              <label for="desktopDuration">Screen sharing duration (choose before leaving)</label><select id="desktopDuration"><option value="30" selected>30 minutes (default)</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option></select><p class="hint">Choose only the time you need. Stop sharing at any time. Mouse and keyboard still expire after 20 minutes.</p><div class="actions"><button class="button primary" type="button" id="desktopChooseScreen">Share this computer's screen</button><button class="button secondary" type="button" id="desktopCopyCapture">Alternative sharing link</button><button class="button danger" type="button" id="desktopStopSharing">Stop sharing</button></div>
               <p class="hint" id="desktopCaptureHint">On the laptop, click Share this computer's screen and choose the exact window/display in the browser picker. No second token form or separate tab is needed. Browsers always require local screen-selection consent.</p>
               <p class="hint">Keep the capture browser window open. Browser background throttling or a slow network can reduce FPS. Screen images are not stored in task history.</p>
             </section>
@@ -122,7 +122,7 @@
                 <label for="desktopImageFile">Paste a selected phone/computer screenshot into the focused laptop app</label>
                 <input id="desktopImageFile" type="file" accept="image/png,image/jpeg" aria-label="Select an image for laptop paste">
                 <button class="button secondary" id="desktopPasteImage" type="button">Paste selected image</button>
-                <p class="hint">PNG or JPEG, up to 1.5 MB. The Windows clipboard is cleared after the paste unless you copied something else.</p>
+                <p class="hint">PNG or JPEG, up to 25 MB (25 megapixels). The Windows clipboard is cleared after the paste unless you copied something else.</p>
               </div>
               <p class="hint" id="desktopInputFeedback">Input unavailable until the laptop is sharing and a visible helper is paired.</p>
               <button class="button danger full" id="desktopStopInput" type="button">Stop remote input immediately</button>

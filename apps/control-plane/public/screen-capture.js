@@ -9,14 +9,15 @@
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d");
   let media = null, lease = "", timer = null, busy = false, alive = false;
+  let generation = 0, captureId = "";
   let maxDimension = 1140, jpegQuality = .54, lastUploadMs = 0;
-  let nextPublishAt = 0, consecutiveThrottles = 0, transientFailures = 0;
+  let nextPublishAt = 0, consecutiveThrottles = 0, transientFailures = 0, expiresAt = 0;
   const info = text => { message.textContent = text; };
   const authHeaders = () => ({Authorization: "Bearer " + token.value.trim()});
   async function request(path, method = "GET", headers = {}, body) {
     const response = await fetch(path, {
       method, headers: {...authHeaders(), ...headers}, body, cache: "no-store",
-      credentials: "omit", redirect: "error",
+      credentials: "omit", redirect: "error", signal: AbortSignal.timeout(6000),
     });
     if (!response.ok) {
       const error = new Error("Backend returned HTTP " + response.status);
@@ -29,23 +30,34 @@
     return response.headers.get("content-type")?.includes("json")
       ? response.json() : null;
   }
+  async function revokeCapture(id) {
+    try {
+      await request("/api/screen/stop", "POST", {"X-OAGENT-Capture-Id": id});
+      return true;
+    } catch (error) { return error.status === 409; }
+  }
   async function cleanup(revoke = true) {
-    alive = false;
-    if (timer) clearInterval(timer);
+    const current = ++generation;
+    const id = captureId;
+    alive = busy = false;
+    lease = captureId = "";
+    clearInterval(timer);
     timer = null;
-    if (media) {
-      for (const track of media.getTracks()) track.stop();
-    }
-    media = null; video.srcObject = null;
-    if (revoke && lease) {
-      try { await request("/api/screen/stop", "POST"); } catch {}
-    }
-    lease = ""; start.disabled = false; stop.disabled = true;
+    for (const track of media?.getTracks() ?? []) track.stop();
+    media = null;
+    video.srcObject = null;
+    canvas.width = canvas.height = 0;
+    stop.disabled = true;
     status.textContent = "Not sharing";
-    busy = false;
+    const confirmed = !id || (revoke && await revokeCapture(id));
+    if (current !== generation) return;
+    start.disabled = false;
+    document.getElementById("duration").disabled = false;
+    return confirmed;
   }
   async function tick() {
     if (!alive || busy || !lease || !media || performance.now() < nextPublishAt) return;
+    const current = generation;
     // Screen capture permission remains browser-controlled and visible to the
     // laptop user. Continue publishing while the picker page is backgrounded,
     // e.g. when the user switches to the VS Code window they chose to share.
@@ -65,6 +77,7 @@
       canvas.height = Math.max(1, Math.floor(video.videoHeight * scale));
       context.drawImage(video, 0, 0, canvas.width, canvas.height);
       let blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", jpegQuality));
+      if (current !== generation) return;
       if (blob && blob.size > 230000) {
         // Large noisy frames must not kill the whole screen-sharing session.
         // Drop the size and quality, then retry on the next capture interval.
@@ -76,6 +89,7 @@
       const sentAt = performance.now();
       await request("/api/screen/frame", "POST",
         {"Content-Type":"image/jpeg","X-OAGENT-Capture-Token": lease},blob);
+      if (current !== generation) return;
       lastUploadMs = performance.now() - sentAt;
       consecutiveThrottles = 0;
       transientFailures = 0;
@@ -89,8 +103,9 @@
         jpegQuality = Math.min(.65, jpegQuality + .01);
       }
       info("Sharing selected screen · adaptive preview · upload " +
-        Math.round(lastUploadMs) + " ms");
+        Math.round(lastUploadMs) + " ms · until " + new Date(expiresAt).toLocaleTimeString());
     } catch (err) {
+      if (current !== generation) return;
       if (err.status === 429) {
         // HTTP 429 is a temporary capture-rate throttle, not revoked
         // consent. Keep the same display track/lease alive; do not prompt
@@ -104,7 +119,7 @@
         return;
       }
       if (err.status === 502 || err.status === 503 ||
-          err.status === 504 || err.name === "TypeError") {
+          err.status === 504 || ["TypeError","TimeoutError","AbortError"].includes(err.name)) {
         transientFailures += 1;
         const delay = Math.min(5000, 400 * (2 ** Math.min(4, transientFailures - 1)));
         nextPublishAt = performance.now() + delay;
@@ -115,32 +130,49 @@
       info("Screen upload stopped: " + err.message +
         ". Check the server/token, then select a screen again.");
       await cleanup(false);
-    } finally { busy = false; }
+    } finally { if (current === generation) busy = false; }
   }
   start.addEventListener("click", async () => {
     if (token.value.trim().length < 24) return info("Enter your existing owner token.");
     if (!navigator.mediaDevices?.getDisplayMedia) return info("Screen selection requires a modern HTTPS browser.");
+    const current = ++generation;
     start.disabled = true;
+    const durationMinutes = Number(document.getElementById("duration").value);
+    document.getElementById("duration").disabled = true;
     try {
       // The picker must originate directly from a user gesture. Do not
       // auto-start or silently request an additional display.
-      media = await navigator.mediaDevices.getDisplayMedia({
+      const stream = await navigator.mediaDevices.getDisplayMedia({
         video: { frameRate: { ideal: 6, max: 8 } }, audio: false,
       });
+      if (current !== generation) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
+      media = stream;
       video.srcObject = media;
       media.getVideoTracks()[0]?.addEventListener("ended", () => {
+        if (current !== generation) return;
         void cleanup(); info("Sharing ended using the browser's controls.");
       });
       await video.play();
+      if (current !== generation) return;
       const selected = media.getVideoTracks()[0]?.getSettings?.() ?? {};
       const entry = await request("/api/screen/start", "POST",
         {"Content-Type":"application/json"}, JSON.stringify({
           displaySurface: ["monitor","window","browser"].includes(selected.displaySurface)
             ? selected.displaySurface : "unknown",
           sourceWidth: video.videoWidth,
-          sourceHeight: video.videoHeight,
+          sourceHeight: video.videoHeight, durationMinutes,
         }));
+      if (current !== generation) {
+        await revokeCapture(entry.captureId);
+        return;
+      }
+      captureId = entry.captureId;
       lease = entry.captureToken;
+      expiresAt = Date.parse(entry.expiresAt);
+      maxDimension = 1140; jpegQuality = .54;
       nextPublishAt = 0;
       consecutiveThrottles = 0;
       transientFailures = 0;
@@ -151,20 +183,23 @@
       timer = setInterval(() => { void tick(); }, 250);
       await tick();
     } catch (err) {
+      if (current !== generation) return;
       info("Not sharing: " + err.message);
       await cleanup();
     }
   });
   stop.addEventListener("click", async () => {
-    await cleanup();
-    info("Sharing stopped. No frames are retained on the server.");
+    const confirmed = await cleanup();
+    if (confirmed !== undefined) info(confirmed ? "Sharing stopped." :
+      "Local sharing stopped. Server unreachable. Verify the session in Remote.");
   });
   window.addEventListener("pagehide", () => {
-    alive = false;
-    for (const track of media?.getTracks() ?? []) track.stop();
-    if (lease) {
-      fetch("/api/screen/stop", {method:"POST",headers:authHeaders(),
-        keepalive:true,credentials:"omit"}).catch(() => {});
+    const id = captureId;
+    void cleanup(false);
+    if (id) {
+      fetch("/api/screen/stop", {method:"POST",
+        headers:{...authHeaders(),"X-OAGENT-Capture-Id":id},
+        keepalive:true,credentials:"omit",redirect:"error"}).catch(() => {});
     }
   });
 })();

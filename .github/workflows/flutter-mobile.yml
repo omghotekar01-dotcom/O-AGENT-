@@ -1,7 +1,7 @@
 name: Flutter Mobile — Test & Build
 on:
   push:
-    branches: [main, feat/flutter-mobile-control-center]
+    branches: [main, feat/flutter-mobile-control-center, feat/saas-secure-control-plane-20261114]
     paths:
       - "apps/flutter/**"
       - ".github/workflows/flutter-mobile.yml"
@@ -11,6 +11,11 @@ on:
       - ".github/workflows/flutter-mobile.yml"
   workflow_dispatch:
     inputs:
+      saas_origin:
+        description: "Optional official HTTPS hosted origin (blank uses repository setting)"
+        required: false
+        type: string
+        default: ""
       build_ios:
         description: 'Also build the iOS simulator app (optional)'
         required: false
@@ -26,6 +31,10 @@ permissions:
 
 jobs:
   flutter-test:
+    # The private pilot feature branch already runs this test on push.
+    # Skip its duplicate PR test to preserve scarce Actions minutes.
+    # Other PR branches still run their normal independent tests.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.ref != 'feat/saas-secure-control-plane-20261114' || github.event.pull_request.head.repo.full_name != github.repository
     name: Flutter analyze and test
     runs-on: ubuntu-latest
     defaults:
@@ -41,10 +50,11 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze --no-pub
       - run: flutter test --no-pub
+      - run: flutter test --no-pub --dart-define=OAGENT_SAAS_ORIGIN=https://app.example.org test/cloud_chat_test.dart
 
   android-debug-apk:
     name: Android installable debug APK (batched release only)
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[mobile-release]'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/saas-secure-control-plane-20261114') && contains(github.event.head_commit.message, '[mobile-release]'))
     needs: flutter-test
     runs-on: ubuntu-latest
     defaults:
@@ -63,7 +73,13 @@ jobs:
       - run: flutter create --platforms=android,ios --org com.omiiii --project-name o_agent_mobile .
       - run: dart run tool/prepare_platforms.dart
       - run: flutter pub get
-      - run: flutter build apk --debug --no-pub
+      - run: |
+          if [ -n "$SERVICE_ORIGIN" ]; then
+            node -e 'const u=new URL(process.env.SERVICE_ORIGIN);if(u.protocol!=="https:"||u.username||u.password||u.pathname!=="/"||u.search||u.hash)process.exit(1)'
+          fi
+          flutter build apk --debug --no-pub --dart-define="OAGENT_SAAS_ORIGIN=$SERVICE_ORIGIN"
+        env:
+          SERVICE_ORIGIN: ${{ inputs.saas_origin || vars.OAGENT_SAAS_ORIGIN }}
       - name: Package complete Flutter source with native platform scaffolds
         run: |
           mkdir -p ../../dist
@@ -98,7 +114,13 @@ jobs:
       - run: flutter create --platforms=android,ios --org com.omiiii --project-name o_agent_mobile .
       - run: dart run tool/prepare_platforms.dart
       - run: flutter pub get
-      - run: flutter build ios --simulator --debug --no-codesign --no-pub
+      - run: |
+          if [ -n "$SERVICE_ORIGIN" ]; then
+            node -e 'const u=new URL(process.env.SERVICE_ORIGIN);if(u.protocol!=="https:"||u.username||u.password||u.pathname!=="/"||u.search||u.hash)process.exit(1)'
+          fi
+          flutter build ios --simulator --debug --no-codesign --no-pub --dart-define="OAGENT_SAAS_ORIGIN=$SERVICE_ORIGIN"
+        env:
+          SERVICE_ORIGIN: ${{ inputs.saas_origin || vars.OAGENT_SAAS_ORIGIN }}
       - name: Package simulator application
         run: ditto -c -k --sequesterRsrc --keepParent build/ios/iphonesimulator/Runner.app o-agent-ios-simulator.zip
       - uses: actions/upload-artifact@v4

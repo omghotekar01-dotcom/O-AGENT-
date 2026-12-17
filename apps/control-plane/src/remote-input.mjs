@@ -8,7 +8,34 @@ const HEARTBEAT_TTL = 6000;
 const MAX_QUEUE = 48;
 const MIN_GAP = 18;
 const CODE_PATTERN = /^[0-9]{8}$/;
-const MAX_IMAGE_BYTES = 1500000;
+const MAX_IMAGE_BYTES = 25000000;
+const INLINE_IMAGE_BYTES = 1500000;
+const MAX_PIXELS = 25000000;
+const MAX_EDGE = 8192;
+const SOF = new Set([0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf]);
+/** Inspect dimensions before Windows decodes an untrusted compressed image. */
+export function imageDimensions(bytes,mimeType){
+  if(mimeType==="image/png"){
+    if(bytes.length<33||bytes.readUInt32BE(8)!==13||
+       bytes.toString("ascii",12,16)!=="IHDR")return null;
+    return [bytes.readUInt32BE(16),bytes.readUInt32BE(20)];
+  }
+  let i=2;
+  while(i+3<bytes.length){
+    if(bytes[i++]!==0xff)return null;
+    while(i<bytes.length&&bytes[i]===0xff)i++;
+    const marker=bytes[i++];
+    if(marker===0xda||marker===0xd9||i+2>bytes.length)return null;
+    const length=bytes.readUInt16BE(i);
+    if(length<2||i+length>bytes.length)return null;
+    if(SOF.has(marker)){
+      if(length<8)return null;
+      return [bytes.readUInt16BE(i+5),bytes.readUInt16BE(i+3)];
+    }
+    i+=length;
+  }
+  return null;
+}
 
 function validateAction(input) {
   if (!input || typeof input !== "object" || Array.isArray(input))
@@ -68,6 +95,7 @@ export class RemoteInput {
     this.captureFresh = captureFresh;
     this.captureDisplay = captureDisplay;
     this.session = null;
+    this.upload = null;
   }
   current() {
     const s = this.session;
@@ -93,6 +121,7 @@ export class RemoteInput {
   }
   pause(s) {
     s.active = false;
+    s.lease = null;
     s.queue = [];
     s.dispatched = null;
     s.lastResult = null;
@@ -156,6 +185,7 @@ export class RemoteInput {
     if (!this.captureFresh()) throw new DomainError(409,
       "The laptop must be actively sharing a selected screen");
     s.active = true;
+    s.lease = {};
     s.code = null;
     const now = this.now();
     s.expiresAt = now + CONTROL_TTL;
@@ -172,6 +202,7 @@ export class RemoteInput {
       throw new DomainError(409, "Windows control companion is no longer running.");
     if (s.active) return this.status();
     s.active = true;
+    s.lease = {};
     s.expiresAt = this.now() + CONTROL_TTL;
     s.lastAction = 0;
     s.queue = [];
@@ -201,17 +232,53 @@ export class RemoteInput {
     if (!s.active || !this.captureFresh())
       return { action: null, ...this.status() };
     const action = s.queue.shift() ?? null;
-    if (action) s.dispatched = {id:action.id,type:action.type};
+    if (action) {
+      const {imageBytes,...metadata}=action;
+      s.dispatched = {id:action.id,type:action.type,
+        ...(imageBytes?{imageBytes,mimeType:action.mimeType}:{})};
+      return {action:metadata,...this.status()};
+    }
     return { action, ...this.status() };
   }
   action(input) {
     return this.enqueue(validateAction(input));
   }
+  /** At most one body in flight, tied to the original input lease. */
+  async receiveImage(read,mimeType){
+    const s=this.current();
+    if(!s?.active||!this.captureFresh())
+      throw new DomainError(409,"Remote input unavailable. Pair the visible Windows helper and share the screen");
+    if(this.upload||s.queue.some(a=>a.type==="paste_image")||s.dispatched?.type==="paste_image")
+      throw new DomainError(429,"Image paste already queued or being processed");
+    if(!["image/png","image/jpeg"].includes(mimeType))
+      throw new DomainError(400,"Only PNG and JPEG transfers are supported");
+    const reservation={session:s,lease:s.lease};
+    this.upload=reservation;
+    try{
+      const bytes=await read();
+      if(this.current()!==s||s.lease!==reservation.lease||!s.active||!this.captureFresh())
+        throw new DomainError(409,"Control changed during upload. Select the image again.");
+      return this.image(bytes,mimeType);
+    }finally{
+      if(this.upload===reservation)this.upload=null;
+    }
+  }
+  /** Large images travel as binary over the authenticated local helper API,
+   * rather than creating a 33 MB JSON poll message. Retrieval is single-use. */
+  takeImage(workerId,id){
+    const s=this.current(),d=s?.dispatched;
+    if(!s?.active||!this.captureFresh()||s.workerId!==workerId||
+       d?.id!==id||d.type!=="paste_image"||!d.imageBytes)
+      throw new DomainError(409,"Image transfer no longer available");
+    const bytes=d.imageBytes;
+    delete d.imageBytes;
+    return {bytes,mimeType:d.mimeType};
+  }
   image(bytes, mimeType) {
     if (!Buffer.isBuffer(bytes) || bytes.length < 64 ||
         bytes.length > MAX_IMAGE_BYTES ||
         !["image/jpeg","image/png"].includes(mimeType)) {
-      throw new DomainError(400, "Choose a JPEG/PNG image of 1.5 MB or less");
+      throw new DomainError(400, "Choose a JPEG/PNG image of 25 MB or less");
     }
     const png = bytes.subarray(0,8).equals(
       Buffer.from([137,80,78,71,13,10,26,10]));
@@ -221,9 +288,14 @@ export class RemoteInput {
           (mimeType === "image/jpeg" && jpeg))) {
       throw new DomainError(400, "Invalid image format; only PNG and JPEG can be pasted");
     }
-    // Queued only in memory; the worker retrieves it once. Never persisted.
+    const dimensions=imageDimensions(bytes,mimeType);
+    if(!dimensions||dimensions.some(v=>v<1||v>MAX_EDGE)||dimensions[0]*dimensions[1]>MAX_PIXELS)
+      throw new DomainError(400,"Image dimensions exceed 25 megapixels or 8192 pixels per side, or image header is invalid");
+    // Small images retain compatibility with previously installed helpers.
+    // Large images are held only in memory and fetched once by the local helper.
     return this.enqueue({type:"paste_image",mimeType,
-      base64:bytes.toString("base64")});
+      ...(bytes.length<=INLINE_IMAGE_BYTES?{base64:bytes.toString("base64")}:
+        {binary:true,size:bytes.length,imageBytes:bytes})});
   }
   enqueue(value) {
     const s = this.current();
@@ -248,7 +320,7 @@ export class RemoteInput {
       }
     }
     if (value.type === "paste_image") {
-      // A phone image can be ~2 MB after base64 encoding. Never allow many
+      // Never allow many large clipboard transfers or base64 buffers.
       // concurrent clipboard uploads to accumulate in server memory.
       if (s.queue.some(a => a.type === "paste_image") ||
           s.dispatched?.type === "paste_image" ||

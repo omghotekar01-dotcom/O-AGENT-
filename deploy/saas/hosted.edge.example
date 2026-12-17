@@ -1,0 +1,3 @@
+# Copy to .env.hosted.edge. Real public DNS and an external Keycloak instance.
+OAGENT_PUBLIC_HOST=agents.example.com
+OAGENT_KEYCLOAK_UPSTREAM=https://identity-upstream.example.com

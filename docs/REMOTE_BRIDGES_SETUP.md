@@ -19,7 +19,7 @@ or arbitrary Cursor and VS Code editor sessions.
    @anthropic-ai/claude-agent-sdk@0.3.322 on the worker and authenticate
    its supported CLI/SDK identity. Opt in with
    OAGENT_ENABLE_CLAUDE_AGENT_SDK=1.
-6. For GitHub Copilot SDK, install @github/copilot-sdk@1.0.30 and sign in
+6. For GitHub Copilot SDK, install @microsoft/copilot-sdk@2.0.12 and sign in
    using the Copilot SDK/CLI's supported account flow, then enable
    OAGENT_ENABLE_COPILOT_SDK=1. Actual Copilot access is subject to its
    subscription and organization policies.

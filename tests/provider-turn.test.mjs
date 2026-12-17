@@ -79,8 +79,9 @@ test("GitHub Copilot SDK session returns streamed answer, denies shell in read-o
   const events = {}, updates = [];
   let seenOptions, handlerDecisions, ended = 0, closed = 0, safeEnv;
   class FakeCopilot {
-    constructor(options) { safeEnv = options.env; }
+    constructor(options) { safeEnv = options.runtime.env; }
     async start() {}
+    async getAuthStatus(){return {isAuthenticated:true};}
     async createSession(options) {
       seenOptions = options;
       return {
@@ -89,9 +90,9 @@ test("GitHub Copilot SDK session returns streamed answer, denies shell in read-o
         sendAndWait: async ({prompt}) => {
           assert.equal(prompt,"Examine the build");
           handlerDecisions = [
-            await options.onPermissionRequest({ kind: "shell",
+            await options.permissions.onRequest({ kind: "shell",
               fullCommandText: "del C:\\Projects\\app\\main.js" }),
-            await options.onPermissionRequest({ kind: "read", path: "/workspace/app/README.md" }),
+            await options.permissions.onRequest({ kind: "read", path: "/workspace/app/README.md" }),
           ];
           events["assistant.message_delta"]?.({ data: { deltaContent: "Live Copilot" } });
           return { data: { content: "Final Copilot answer" } };
@@ -102,11 +103,11 @@ test("GitHub Copilot SDK session returns streamed answer, denies shell in read-o
     async stop() { closed++; }
   }
   const result = await runProviderTurn(projectTask("copilot_sdk_turn"), {
-    importSdk: async name => { assert.equal(name,"@github/copilot-sdk");return {CopilotClient:FakeCopilot}; },
+    importSdk: async name => { assert.equal(name,"@microsoft/copilot-sdk");return {CopilotClient:FakeCopilot}; },
     realpathImpl, env, sendUpdate: async x => updates.push(x),
     askPermission: async () => { throw Error("Should not request permission"); },
   });
-  assert.equal(seenOptions.streaming,true);
+  assert.equal(seenOptions.events.streaming,true);
   assert.equal(handlerDecisions[0].kind,"reject");
   assert.equal(handlerDecisions[1].kind,"approve-once");
   assert.equal(result.response,"Final Copilot answer");
@@ -166,14 +167,15 @@ test("Copilot unknown tools, external reads and shell are denied before SDK perm
   const inspected={};
   class FakeCopilot{
     async start(){}
+    async getAuthStatus(){return {isAuthenticated:true};}
     async createSession(options){
-      inspected.unknown=await options.hooks.onPreToolUse({
+      inspected.unknown=await options.hooks.handlers.onPreToolUse({
         toolName:"browser_open",toolArgs:{url:"https://external.example"}});
-      inspected.external=await options.hooks.onPreToolUse({
+      inspected.external=await options.hooks.handlers.onPreToolUse({
         toolName:"read_file",toolArgs:{path:"/outside/private.txt"}});
-      inspected.shell=await options.hooks.onPreToolUse({
+      inspected.shell=await options.hooks.handlers.onPreToolUse({
         toolName:"shell",toolArgs:{fullCommandText:"cat /etc/passwd"}});
-      inspected.badRead=await options.onPermissionRequest({kind:"read"});
+      inspected.badRead=await options.permissions.onRequest({kind:"read"});
       return {sessionId:"sdk-session-12345678",on(){},
         async sendAndWait(){return {data:{content:"Path checks applied"}}},
         async disconnect(){}};
@@ -190,4 +192,26 @@ test("Copilot unknown tools, external reads and shell are denied before SDK perm
   assert.equal(inspected.external.permissionDecision,"deny");
   assert.equal(inspected.shell.permissionDecision,"deny");
   assert.equal(inspected.badRead.kind,"reject");
+});
+
+test("Copilot v2 checks CLI authentication before opening any project session",async()=>{
+  let closed=false,opened=false;
+  class SignedOut {
+    constructor(options){
+      assert.equal(options.mode,"coding-agent");
+      assert.equal(options.runtime.kind,"spawned-stdio");
+      assert.equal(options.github.useLoggedInUser,true);
+      assert.equal(options.runtime.env.DATABASE_URL,undefined);
+    }
+    async start(){}
+    async getAuthStatus(){return {isAuthenticated:false};}
+    async createSession(){opened=true;}
+    async stop(){closed=true;}
+  }
+  await assert.rejects(runProviderTurn(projectTask("copilot_sdk_turn"),{
+    realpathImpl,env:{...env,DATABASE_URL:"private"},
+    importSdk:async()=>({CopilotClient:SignedOut}),
+  }),/Sign in to Copilot CLI/);
+  assert.equal(closed,true);
+  assert.equal(opened,false);
 });

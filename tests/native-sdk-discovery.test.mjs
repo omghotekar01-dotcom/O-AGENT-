@@ -24,6 +24,7 @@ test("official SDK listing is scoped to enrolled root and omits secrets", async 
     }:{CopilotClient:class {
       constructor(options){clientOptions=options;}
       async start(){}
+    async getAuthStatus(){return {isAuthenticated:true};}
       async listSessions(){return [
         {sessionId:"copilot-session-1234",context:{cwd:"/work/app"},
           summary:"Repair",modifiedTime:new Date("2026-11-14T02:00:00Z")},
@@ -36,7 +37,7 @@ test("official SDK listing is scoped to enrolled root and omits secrets", async 
   assert.equal(data.sessions[1].kind,"copilot_sdk_turn");
   assert.equal(data.sessions[1].modifiedAt,"2026-11-14T02:00:00.000Z");
   assert.equal(stopCount,1);
-  assert.equal(clientOptions.env.OAGENT_WORKER_TOKEN,undefined);
+  assert.equal(clientOptions.runtime.env.OAGENT_WORKER_TOKEN,undefined);
   assert.doesNotMatch(JSON.stringify(data),/PRIVATE|private-worker-secret/);
   assert.equal(data.states.claude_agent_turn,"metadata_available");
   assert.equal(data.states.copilot_sdk_turn,"metadata_available");
@@ -93,4 +94,32 @@ test("untrusted SDK session claims and large payloads fail closed",()=>{
   assert.throws(()=>hub.publishNativeSessions("laptop-1",
     {sessions:Array(41).fill({...row,kind:"claude_agent_turn"}),states:{}}),
     /Invalid/);
+});
+
+test("SDK history reads require separate consent, filter roles and stay inside the enrolled root",async()=>{
+  const env={OAGENT_ENABLE_CLAUDE_AGENT_SDK:"1",OAGENT_ENABLE_COPILOT_SDK:"1",OAGENT_ENABLE_SDK_DISCOVERY:"1"};
+  let calls=0;
+  const load=()=>discoverNativeSessions({root:"/work",env,realpathImpl:async x=>x,importSdk:async name=>
+    name.includes("anthropic")?{
+      listSessions:async()=>[{sessionId:"existing-123",cwd:"/work/app"},{sessionId:"outside-123",cwd:"/other"}],
+      getSessionMessages:async(id,{dir})=>{
+        calls++;assert.equal(dir,"/work/app");
+        return [{type:"assistant",session_id:id,message:{content:[{type:"thinking",text:"secret"},{type:"text",text:"reply"}]}},
+          {type:"system",session_id:id,message:{content:"secret"}},{type:"user",session_id:"another",message:{content:"secret"}}];
+      }
+    }:{CopilotClient:class{
+      async start(){} async stop(){} async getAuthStatus(){return {isAuthenticated:true};}
+      async listSessions(){return [{sessionId:"copilot-123",context:{cwd:"/work"}}];}
+      rpc={sessions:{readPersistedEvents:async({sessionId})=>{
+        calls++;assert.equal(sessionId,"copilot-123");
+        return {cursorStatus:"ok",events:[{type:"user.message",data:{content:"hello"}},
+          {type:"tool.execution_complete",data:{content:"secret"}}]};
+      }}};
+    }}});
+  await load();assert.equal(calls,0);
+  env.OAGENT_SYNC_SDK_TEXT="1";
+  const data=await load();
+  assert.equal(calls,2);
+  assert.deepEqual(data.sessions.map(x=>x.messages),[[{role:"assistant",text:"reply"}],[{role:"user",text:"hello"}]]);
+  assert.doesNotMatch(JSON.stringify(data),/secret/);
 });
